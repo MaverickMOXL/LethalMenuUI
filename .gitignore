@@ -1,0 +1,28 @@
+# ---- 构建产物 ----
+bin/
+obj/
+*.dll
+*.pdb
+*.deps.json
+
+# ---- 本机路径配置（含本地游戏/r2modman 绝对路径，不进仓库）----
+Directory.Build.props
+
+# ---- 打包与备份 ----
+dist/
+_bak/
+*.bak
+*.bak-*
+*.bak_*
+*.zero-bak
+*.zero-bak-*
+*.zip
+
+# ---- 编辑器 ----
+.vs/
+.idea/
+*.user
+*.suo
+
+# ---- 日志 ----
+*.log

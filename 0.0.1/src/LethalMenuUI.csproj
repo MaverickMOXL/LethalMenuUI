@@ -1,0 +1,118 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>LethalMenuUI</AssemblyName>
+    <RootNamespace>LethalMenuUI</RootNamespace>
+    <Version>0.0.1</Version>
+    <LangVersion>latest</LangVersion>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0169;CS0414;NU1701;MSB3277;CS8632</NoWarn>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <!--
+    游戏与 r2modman-plus 的路径。仓库里只放通用推导，避免把作者本机的目录结构带进公开代码：
+    统一优先读外部传入的值（命令行 /p:GameManaged=... /p:ProfileRoot=...，或同目录的 Directory.Build.props）。
+    本机开发时在 0.0.1/src/Directory.Build.props 里写死真实路径即可，那个文件不进版本库。
+  -->
+  <PropertyGroup>
+    <GameManaged Condition="'$(GameManaged)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\Lethal Company\Lethal Company_Data\Managed</GameManaged>
+    <ProfileRoot Condition="'$(ProfileRoot)' == ''">$(APPDATA)\r2modmanPlus-local\LethalCompany\profiles\Default</ProfileRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(GameManaged)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx">
+      <HintPath>$(ProfileRoot)\BepInEx\core\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(ProfileRoot)\BepInEx\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameManaged)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(GameManaged)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameManaged)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(GameManaged)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextCoreFontEngineModule">
+      <HintPath>$(GameManaged)\UnityEngine.TextCoreFontEngineModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextCoreTextEngineModule">
+      <HintPath>$(GameManaged)\UnityEngine.TextCoreTextEngineModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ScreenCaptureModule">
+      <HintPath>$(GameManaged)\UnityEngine.ScreenCaptureModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(GameManaged)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(GameManaged)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(GameManaged)\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(GameManaged)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(GameManaged)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Facepunch.Steamworks.Win64">
+      <HintPath>$(GameManaged)\Facepunch.Steamworks.Win64.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+    <HintPath>$(GameManaged)\UnityEngine.InputLegacyModule.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+  <Reference Include="Unity.InputSystem">
+    <HintPath>$(GameManaged)\Unity.InputSystem.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+  <Reference Include="Unity.Netcode.Runtime">
+    <HintPath>$(GameManaged)\Unity.Netcode.Runtime.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+  <!-- 失眠效果需要直接操作 HDRP 的 MotionBlur volume 组件 -->
+  <Reference Include="Unity.RenderPipelines.Core.Runtime">
+    <HintPath>$(GameManaged)\Unity.RenderPipelines.Core.Runtime.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+  <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime">
+    <HintPath>$(GameManaged)\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath>
+    <Private>false</Private>
+  </Reference>
+</ItemGroup>
+
+</Project>
+
+
