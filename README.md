@@ -8,7 +8,7 @@
 
 [![Version](https://img.shields.io/badge/version-0.0.1-blue.svg)](#)
 [![BepInEx](https://img.shields.io/badge/BepInEx-5.x-orange.svg)](#安装)
-[![Game](https://img.shields.io/badge/Lethal%20Company-v73%2B-green.svg)](#兼容性)
+[![Game](https://img.shields.io/badge/game-Lethal%20Company-green.svg)](#兼容性)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
 
 </div>
@@ -172,7 +172,7 @@ BepInEx/config/ModeUI.cfg            →   BepInEx/config/LethalMenuUI.cfg
 环境：.NET SDK 8+、能正常打开的《致命公司》安装目录、一个 r2modman-plus 配置文件（提供 BepInEx 与 Harmony 引用）。
 
 ```bash
-git clone https://github.com/<your-name>/LethalMenuUI.git
+git clone https://github.com/MaverickMOXL/LethalMenuUI.git
 cd LethalMenuUI/0.0.1/src
 dotnet build LethalMenuUI.csproj -c Release
 ```
