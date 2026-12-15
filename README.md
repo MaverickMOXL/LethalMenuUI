@@ -6,10 +6,12 @@
 
 主菜单 · ESC 面板 · 玩家卡片 · 设置页 · 主题系统 · 两套本地玩法模块
 
-[![Version](https://img.shields.io/badge/version-0.0.1-blue.svg)](#)
+[![Version](https://img.shields.io/badge/version-0.0.1-blue.svg)](https://github.com/MaverickMOXL/LethalMenuUI/releases/latest)
 [![BepInEx](https://img.shields.io/badge/BepInEx-5.x-orange.svg)](#安装)
 [![Game](https://img.shields.io/badge/game-Lethal%20Company-green.svg)](#兼容性)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
+
+<img src="docs/images/main-menu.png" width="860" alt="LethalMenuUI 主菜单实机截图">
 
 </div>
 
@@ -67,7 +69,7 @@
 ## 安装
 
 1. 装好 **BepInEx 5.x**（含 HarmonyX）—— 用 r2modman-plus、Thunderstore Mod Manager 或手动解压都行。
-2. 下载 `LethalMenuUI.dll`，放进：
+2. 从 [**Releases**](https://github.com/MaverickMOXL/LethalMenuUI/releases/latest) 下载 `LethalMenuUI.dll`，放进：
 
    ```
    BepInEx/plugins/LethalMenuUI/LethalMenuUI.dll
