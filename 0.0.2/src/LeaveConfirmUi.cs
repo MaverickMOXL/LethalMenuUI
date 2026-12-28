@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -13,6 +13,14 @@ namespace LethalMenuUI
     /// 只动 RectTransform 的位置与文字对齐方式，不改按钮的 onClick、interactable、raycastTarget、
     /// 层级与 SelectionHighlight，所以原版「确认离开 / 取消」的判定逻辑、快捷键、鼠标热区全部照旧。
     /// 关掉配置或退出 Minimal 时按记录的原值逐项还原。
+    ///
+    /// 主题与动效（本轮接入）：
+    /// - 配色一律从 ThemeUi.Tokens 取值：底板 Surface、按钮 PlateHover / PlateIdle、文字 OnPrimaryContainer、
+    ///   说明段 OnSurfaceSecondary；不再出现裸 new Color。
+    /// - 圆角统一走分级 ApplyRounded：底板一档 Lg，按钮一档 Md，Minimal 走 ApplySquare。
+    /// - 底板出现时从全透明淡到令牌底色（UiMotion.DimInDuration + EmphasizedDecelerate），
+    ///   按钮与文字的目标色变化走 UiMotion.StateTransition，切回 Vanilla / 还原时先 Finish 再摘表。
+    /// - 弹窗显示与关闭的控制权仍然在原版手里，本类只旁听 activeInHierarchy，不抢开关。
     /// </summary>
     internal static class LeaveConfirmUi
     {
@@ -81,7 +89,10 @@ namespace LethalMenuUI
             if (!want || ThemeUi.Vanilla)
             {
                 // Vanilla 是「100% 原版」的承诺：被我们藏起来的原版按钮必须放回去。
-                if (_applied || _rowHost != null)
+                // 只要留下过任何痕迹就走一趟还原：布局快照、自建按钮行、底板 / 文字的过渡器、
+                // 记录下来的原版字色。还原里先摘表再写原值，避免通道下一帧又盖一遍主题色。
+                if (_applied || _rowHost != null || _panelState != null
+                    || _graphicStates.Count > 0 || _textColors.Count > 0)
                 {
                     Restore();
                 }
@@ -92,6 +103,14 @@ namespace LethalMenuUI
             if (!panel.gameObject.activeInHierarchy)
             {
                 // 弹窗没开时不去挪它：activeInHierarchy 为假时 TMP 还没排版，量出来的宽度不可靠。
+                // 顺手把底板 / 文字的过渡器停掉并清掉「已显示」标记：弹窗开关依旧归原版，
+                // 我们只是旁听，下次原版再打开时重新从全透明淡入一次。
+                if (_panelShown || _panelState != null)
+                {
+                    DetachPanelState();
+                    DetachGraphicStates();
+                }
+
                 return;
             }
 
@@ -278,8 +297,7 @@ namespace LethalMenuUI
                     if (ThemeUi.Minimal)
                     {
                         // 不留任何底图：Minimal 主题里按钮就是一行字 + 选中横线。
-                        image.sprite = null;
-                        image.type = Image.Type.Simple;
+                        ThemeUi.ApplySquare(image);
                         image.color = ThemeUi.Clear;
                     }
                     else
@@ -287,11 +305,11 @@ namespace LethalMenuUI
                         // 原版这张底图在弹窗按钮上几乎看不见，横排以后整排就剩两个空框。
                         // 统一换成圆角底片，但颜色必须走主题色板：确认亮一档、取消常态，
                         // 与主菜单、设置页、ESC 面板是同一根红，不再自带「亮红 + 冷灰」那套。
-                        image.sprite = PlayerCardUi.RoundSprite();
-                        image.type = Image.Type.Sliced;
-                        image.color = IsCancelButton(button)
-                            ? ThemeUi.ClassicBlockIdle
-                            : ThemeUi.ClassicBlockHover;
+                        // 弹窗按钮比底板低一档圆角（Md 对 Lg）。
+                        ThemeUi.ApplyRounded(image, RoundRadius.Md);
+                        TintTo(image,
+                            IsCancelButton(button) ? ThemeUi.Tokens.PlateIdle : ThemeUi.Tokens.PlateHover,
+                            MotionCurve.Standard);
                     }
                 }
 
@@ -307,9 +325,9 @@ namespace LethalMenuUI
                         continue;
                     }
 
-                    // 字色与弹窗说明段（第 585 行附近）保持同一口径：Minimal 用提亮橙，Classic 用主题橙。
-                    // 以前 Classic 这里是米白，于是同一个弹窗里按钮字米白、说明字橙，看着像两套皮。
-                    text.color = ThemeUi.Minimal ? ThemeUi.AccentText : ThemeUi.Accent;
+                    // 字色与弹窗说明段（见 SkinTexts）同一口径：都取主题的 onPrimaryContainer 令牌，
+                    // Minimal 是裸橙、Classic 是暖橙高亮档，同一个弹窗里不再出现两套皮。
+                    TintTo(text, ThemeUi.Tokens.OnPrimaryContainer, MotionCurve.EmphasizedDecelerate);
                     text.alpha = 1f;
                     text.alignment = TextAlignmentOptions.Center;
                     text.enableWordWrapping = false;
@@ -413,7 +431,9 @@ namespace LethalMenuUI
                         continue;
                     }
 
-                    var want = ThemeUi.Minimal ? ThemeUi.AccentText : BaconStyle.Orange;
+                    // 渲染前这一遍是「最后一刻校准」，必须是权威写入：原版会在 Tick 之后改字色，
+                    // 所以这里不再走过渡通道，直接写主题的 onPrimaryContainer 令牌。
+                    var want = ThemeUi.Tokens.OnPrimaryContainer;
                     if (text.color != want)
                     {
                         text.color = want;
@@ -460,7 +480,7 @@ namespace LethalMenuUI
                 // 关掉它的显示就够了，动 enabled 会连按钮的点击区域一起废掉。
                 if (img.color.a != 0f)
                 {
-                    img.color = new Color(img.color.r, img.color.g, img.color.b, 0f);
+                    img.color = ThemeUi.WithAlpha(img.color, 0f);
                 }
             }
         }
@@ -474,6 +494,14 @@ namespace LethalMenuUI
         private static bool _panelSaved;
         private static readonly Dictionary<TextMeshProUGUI, Color> _textColors = new Dictionary<TextMeshProUGUI, Color>();
 
+        // 底板透明度的状态过渡器：弹窗由原版负责开关，本类只旁听它的显隐，
+        // 在它出现的那一拍把底板从全透明推到令牌底色，关掉时停表摘下。
+        private static StateTransition _panelState;
+        private static bool _panelShown;
+
+        // 按钮与说明文字的过渡器按控件缓存：只在「原色 → 令牌色」这一次变化里用。
+        private static readonly Dictionary<Graphic, StateTransition> _graphicStates = new Dictionary<Graphic, StateTransition>();
+
         /// <summary>
         /// 弹窗底板：原版是一整块暗绿半透明遮罩（0.12,0.36,0.14），
         /// 放进本模组的暗红/无底主题里非常突兀，这里按主题重刷。
@@ -483,6 +511,9 @@ namespace LethalMenuUI
             // Vanilla：原版不改变 —— 底板就保持原版那块暗绿半透明遮罩；若之前被主题改过，按快照写回。
             if (ThemeUi.Vanilla)
             {
+                // 先停表摘下过渡器，否则下一帧通道还会把主题底色与主题 alpha 写回原版底板。
+                DetachPanelState();
+
                 if (_panelSaved && _panelImage != null)
                 {
                     _panelImage.enabled = true;
@@ -505,6 +536,13 @@ namespace LethalMenuUI
 
             if (!_panelSaved)
             {
+                // 抓到一块新的底板：旧过渡器绑的是旧 Graphic，先停表摘掉，
+                // 顺便清掉「已显示」标记，让新底板重新淡入一次。
+                if (_panelState != null)
+                {
+                    DetachPanelState();
+                }
+
                 _panelSaved = true;
                 _panelImage = image;
                 _panelSprite = image.sprite;
@@ -517,12 +555,119 @@ namespace LethalMenuUI
             image.raycastTarget = true;
 
             // 原版这块底片是直角大白框，弹窗和后面的玩家卡片糊成一片。
-            // 换成圆角暗红底片：弹窗边界一眼看得出来，玩家名单藏掉之后也不会像「飘着的两行字」。
-            image.sprite = PlayerCardUi.RoundSprite();
-            image.type = Image.Type.Sliced;
-            image.color = ThemeUi.Minimal
-                ? new Color(0f, 0f, 0f, 0.82f)
-                : new Color(0.10f, 0.014f, 0.012f, 0.98f);
+            // 换成统一主题底板：圆角 + 暗色面板（Classic 暖炭黑 / Minimal 半透纯黑），
+            // 与提示弹窗、设置页、卡片同一套取色，玩家名单藏掉之后也不会像「飘着的两行字」。
+            // 底板比里面的按钮大一档圆角（Lg 对 Md），层级一眼看得出来。
+            ThemeUi.ApplyRounded(image, RoundRadius.Lg);
+
+            Color tint = ThemeUi.Tokens.Surface;
+            if (_panelState != null && _panelState.Busy)
+            {
+                // 淡入通道正在跑：中间帧归过渡器写，这里不插一帧终点色过去。
+                return;
+            }
+
+            if (!_panelShown)
+            {
+                // 弹窗这一次刚出现：先把底板压到与主题同色的全透明，再交给过渡器推上来。
+                _panelShown = true;
+                image.color = ThemeUi.WithAlpha(tint, 0f);
+                var state = PanelState(image);
+                if (state != null)
+                {
+                    state.SetColor(tint, UiMotion.DimInDuration, MotionCurve.EmphasizedDecelerate);
+                }
+                else
+                {
+                    image.color = tint;
+                }
+
+                return;
+            }
+
+            if (image.color != tint)
+            {
+                image.color = tint;
+            }
+        }
+
+        private static StateTransition PanelState(Image image)
+        {
+            if (_panelState != null)
+            {
+                return _panelState;
+            }
+
+            _panelState = UiMotion.Attach(image);
+            return _panelState;
+        }
+
+        /// <summary>停表并摘下底板过渡器：切 Vanilla、还原、重新抓到底板时都要收口。</summary>
+        private static void DetachPanelState()
+        {
+            if (_panelState != null)
+            {
+                _panelState.Finish();
+                _panelState = null;
+            }
+
+            _panelShown = false;
+        }
+
+        /// <summary>按钮 / 文字的颜色过渡器（懒创建）。</summary>
+        private static StateTransition GraphicState(Graphic graphic)
+        {
+            if (graphic == null)
+            {
+                return null;
+            }
+
+            StateTransition state;
+            if (_graphicStates.TryGetValue(graphic, out state) && state != null)
+            {
+                return state;
+            }
+
+            state = UiMotion.Attach(graphic);
+            if (state != null)
+            {
+                _graphicStates[graphic] = state;
+            }
+
+            return state;
+        }
+
+        /// <summary>把一个控件的颜色改成目标色：目标色与当前色不同时走一趟短过渡，否则不碰。</summary>
+        private static void TintTo(Graphic graphic, Color target, MotionCurve curve)
+        {
+            if (graphic == null || graphic.color == target)
+            {
+                return;
+            }
+
+            var state = GraphicState(graphic);
+            if (state != null)
+            {
+                state.SetColor(target, UiMotion.HoverDuration, curve);
+            }
+            else
+            {
+                graphic.color = target;
+            }
+        }
+
+        /// <summary>停表并清空所有控件过渡器：切回 Vanilla 与卸载前必须调用，防止通道继续写主题色。</summary>
+        private static void DetachGraphicStates()
+        {
+            foreach (var pair in _graphicStates)
+            {
+                if (pair.Value != null)
+                {
+                    pair.Value.Finish();
+                }
+            }
+
+            _graphicStates.Clear();
         }
 
         /// <summary>
@@ -593,15 +738,29 @@ namespace LethalMenuUI
                 }
 
                 bool clarify = text.name.IndexOf("Clarification", StringComparison.OrdinalIgnoreCase) >= 0;
-                text.color = clarify
-                    ? (ThemeUi.Minimal ? new Color(1f, 0.78f, 0.62f, 0.72f) : new Color(0.86f, 0.55f, 0.45f, 0.9f))
-                    : (ThemeUi.Minimal ? ThemeUi.AccentText : BaconStyle.Orange);
+                Color want = clarify
+                    ? ThemeUi.Tokens.OnSurfaceSecondary
+                    : ThemeUi.Tokens.OnPrimaryContainer;
+
+                // 说明文字压一档透明度：Classic 的 OnSurfaceSecondary 已带 0.72 的主题 alpha，
+                // Minimal 的次级字是 0.86 的裸橙，再压到同一档才和裸橙标题分得开。
+                if (clarify && ThemeUi.Minimal)
+                {
+                    want = ThemeUi.WithAlpha(want, 0.72f);
+                }
+
+                // 原色 → 令牌色走一趟短过渡，弹窗淡入时文字不是硬切上色。
+                TintTo(text, want, MotionCurve.EmphasizedDecelerate);
             }
         }
 
         /// <summary>还原弹窗底板与说明文字（关配置 / 卸载时调用）。</summary>
         private static void RestorePanelLook()
         {
+            // 先停表：底板与文字的通道还在跑的话，会把主题色写回刚还原好的原版外观。
+            DetachPanelState();
+            DetachGraphicStates();
+
             if (_panelSaved && _panelImage != null)
             {
                 _panelImage.sprite = _panelSprite;
@@ -804,8 +963,8 @@ namespace LethalMenuUI
             rect.localScale = Vector3.one;
 
             image = go.GetComponent<Image>();
-            image.sprite = PlayerCardUi.RoundSprite();
-            image.type = Image.Type.Sliced;
+            // 自建按钮与弹窗里的原版按钮同一档圆角（Md），整套弹窗只有底板是 Lg。
+            ThemeUi.ApplyRounded(image, RoundRadius.Md);
             image.raycastTarget = true;
 
             var button = go.GetComponent<Button>();
@@ -843,7 +1002,7 @@ namespace LethalMenuUI
             glyph.enableWordWrapping = false;
             glyph.overflowMode = TextOverflowModes.Overflow;
             glyph.raycastTarget = false;
-            glyph.color = new Color(1f, 0.95f, 0.90f, 1f);
+            glyph.color = ThemeUi.Tokens.OnPrimaryContainer;
 
             return rect;
         }
@@ -924,41 +1083,28 @@ namespace LethalMenuUI
             // Minimal 没有底色块，改由字色区分（亮橙红 = 确认，半透橙 = 取消），与菜单裸字同语言。
             Color confirmColor = ThemeUi.Minimal
                 ? ThemeUi.Clear
-                : ThemeUi.ClassicBlockHover;
+                : ThemeUi.Tokens.PlateHover;
             Color cancelColor = ThemeUi.Minimal
                 ? ThemeUi.Clear
-                : ThemeUi.ClassicBlockIdle;
+                : ThemeUi.Tokens.PlateIdle;
 
-            if (_rowConfirmImage != null && _rowConfirmImage.color != confirmColor)
-            {
-                _rowConfirmImage.color = confirmColor;
-            }
-
-            if (_rowCancelImage != null && _rowCancelImage.color != cancelColor)
-            {
-                _rowCancelImage.color = cancelColor;
-            }
+            // 底色与字色都只在「目标值变了」的那一拍推一次短过渡，值已到位就不写，
+            // 免得每拍重开通道把淡入过程打断。
+            TintTo(_rowConfirmImage, confirmColor, MotionCurve.Standard);
+            TintTo(_rowCancelImage, cancelColor, MotionCurve.Standard);
 
             float fontSize = Mathf.Max(16f, _rowFontSize * unit * 0.55f);
             if (_rowConfirmLabel != null)
             {
                 _rowConfirmLabel.fontSize = fontSize;
-                var want = ThemeUi.Minimal ? ThemeUi.AccentText : ThemeUi.Accent;
-                if (_rowConfirmLabel.color != want)
-                {
-                    _rowConfirmLabel.color = want;
-                }
+                TintTo(_rowConfirmLabel, ThemeUi.Tokens.OnPrimaryContainer, MotionCurve.EmphasizedDecelerate);
             }
 
             if (_rowCancelLabel != null)
             {
                 _rowCancelLabel.fontSize = fontSize;
-                // 取消用同一根橙的未选中档：确认亮、取消沉，和菜单的选中/未选中一个语言。
-                var want = ThemeUi.AccentIdle;
-                if (_rowCancelLabel.color != want)
-                {
-                    _rowCancelLabel.color = want;
-                }
+                // 取消用同一根橙的次级档：确认亮、取消沉，和菜单的选中/未选中一个语言。
+                TintTo(_rowCancelLabel, ThemeUi.Tokens.OnSurfaceSecondary, MotionCurve.EmphasizedDecelerate);
             }
 
             return changed;

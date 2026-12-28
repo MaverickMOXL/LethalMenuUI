@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -10,27 +10,15 @@ using UnityEngine.UI;
 namespace LethalMenuUI
 {
     /// <summary>
-    /// 主菜单按钮的视觉参数。装了 BaconTranslations 时，运行时反射读取它自己的配色常量
-    /// （Orange / Border / Fill / ButtonOff / ButtonHover），让本模组的按钮与它长得一模一样；
-    /// 没装（或被禁用）时回落到下面这套自有默认值，不做任何假设、也不崩。
-    /// 软依赖，所以这里不能写 using BaconTranslations，只能按类型名找。
+    /// 主菜单按钮的视觉出口。
+    ///
+    /// 历史实现会反射读取前置模组 BaconTranslations 的配色常量，再按 alpha 合成出自己的底块色。
+    /// 那条派生链已整体废弃：主菜单现在只有一个颜色上游 —— ThemeUi 主题层（Tokens / Accent /
+    /// AccentText / PlateIdle / PlateHover / Outline / OutlineVariant）。
+    /// 类名与四个属性名保持不变，是为了不动 Dress / Tint / DressAll / DressExtra 里所有调用点。
     /// </summary>
     internal static class BaconStyle
     {
-        /// <summary>BaconTranslations 的配色字段名（1.2.1 反编译确认）。</summary>
-        private const string PanelTypeName = "BaconTranslations.Panel";
-
-        // 回落值：本模组自有配色，与前置模组无关。
-        private static readonly Color DefOrange = new Color(1f, 0.44f, 0.16f);
-        private static readonly Color DefNormal = new Color(0.30f, 0.055f, 0.04f, 1f);
-        private static readonly Color DefHover = new Color(0.52f, 0.14f, 0.06f, 1f);
-        private static readonly Color DefBorder = new Color(0.85f, 0.09f, 0.06f);
-
-        private static bool _resolved;
-        private static Color _orange = DefOrange;
-        private static Color _normal = DefNormal;
-        private static Color _hover = DefHover;
-        private static Color _border = DefBorder;
 
         // 下面四个属性是主菜单所有上色点的唯一出口（Dress / Tint / DressAll / BeforeRender / 折叠三角
         // 全都走这里），所以主题切换只需要在这四个 getter 上分支，其它调用点一行都不用改。
@@ -38,14 +26,9 @@ namespace LethalMenuUI
         {
             get
             {
-                Resolve();
-                // 两套主题都用同一根裸橙红 RGB(254,101,22) 的血脉，只分亮暗两档：
-                //   Minimal —— AccentText（提亮一档），保证裸字压在游戏画面上不糊；
-                //   Classic —— Accent 本体，与描边、设置页标签字、ESC 面板字完全同色。
-                // 这里以前 Classic 返回 _orange（回落值 1/0.44/0.16），跟描边和标签字的 1/0.40/0.09
-                // 差着一档，同一个屏幕里两种橙：按钮字略偏黄、边框和标签略偏红。既然没有装
-                // BaconTranslations，那个值本来就只是随手定的回落色，没有"沿用上游"的意义。
-                return ThemeUi.Minimal ? ThemeUi.AccentText : ThemeUi.Accent;
+                // 两套主题统一：可交互文字一律用 AccentText（提亮一档的余烬橙），
+                // 边框/下划线/图标用 Accent 本体 —— 「字更亮、线更沉」成为全模组统一规则。
+                return ThemeUi.AccentText;
             }
         }
 
@@ -71,11 +54,9 @@ namespace LethalMenuUI
         {
             get
             {
-                Resolve();
                 // Minimal：无底色块 —— 底图全透明，但仍 raycastTarget，点击热区尺寸不变。
-                // Classic：改用 ThemeUi 的深红色板，与设置页、ESC 面板共用同一组数字，
-                // 不再照抄 BaconTranslations 的合成色 —— 那样"再暗一档"得改两处，早晚会不同步。
-                return ThemeUi.Minimal ? ThemeUi.Clear : ThemeUi.ClassicBlockIdle;
+                // Classic：统一暖炭黑底块（ThemeUi 唯一来源），与 ESC、设置页共用同一组数字。
+                return ThemeUi.Minimal ? ThemeUi.Clear : ThemeUi.Tokens.PlateIdle;
             }
         }
 
@@ -83,10 +64,9 @@ namespace LethalMenuUI
         {
             get
             {
-                Resolve();
                 // Minimal：选中态不靠换底色表达（改由文字下方横线表达），所以同样全透明。
-                // Classic：悬停只提亮一档，色相不动。
-                return ThemeUi.Minimal ? ThemeUi.Clear : ThemeUi.ClassicBlockHover;
+                // Classic：悬停/选中提亮一档，色相不动。
+                return ThemeUi.Minimal ? ThemeUi.Clear : ThemeUi.Tokens.PlateHover;
             }
         }
 
@@ -94,92 +74,15 @@ namespace LethalMenuUI
         {
             get
             {
-                Resolve();
                 // Minimal：无边框 —— Outline 的 effectColor 设成全透明，等于没有描边。
-                // Classic：统一用主题橙描边（原先抄 BaconTranslations 的偏红边框，与设置页的橙边不一致）。
-                return ThemeUi.Minimal ? ThemeUi.Clear : ThemeUi.Accent;
+                return ThemeUi.Minimal ? ThemeUi.Clear : ThemeUi.Tokens.OutlineVariant;
             }
         }
 
-        /// <summary>首次取色，只跑一次；失败也只记一条日志，绝不影响布局功能。</summary>
-        private static void Resolve()
+        /// <summary>按悬停/选中状态取描边色：热态满亮，静息压到 62%。</summary>
+        internal static Color BorderFor(bool hot)
         {
-            if (_resolved) return;
-            _resolved = true;
-
-            try
-            {
-                var panelType = FindType(PanelTypeName);
-                if (panelType == null)
-                {
-                    LethalMenuUIPlugin.L.LogInfo("[LethalMenuUI] 未检测到 BaconTranslations，使用内置配色。");
-                    return;
-                }
-
-                Color orange, border, fill, off, hover;
-                bool hasOrange = ReadColor(panelType, "Orange", out orange);
-                bool hasBorder = ReadColor(panelType, "Border", out border);
-                bool hasFill = ReadColor(panelType, "Fill", out fill);
-                bool hasOff = ReadColor(panelType, "ButtonOff", out off);
-                bool hasHover = ReadColor(panelType, "ButtonHover", out hover);
-
-                if (hasOrange) _orange = orange;
-                if (hasBorder) _border = border;
-
-                // 它那边按钮常态/悬停是半透明橙叠在深色面板上，我们按钮背后是场景，
-                // 直接照抄会透出后面的画面，所以先按 alpha 合成到它的面板底色上再取实色。
-                if (!hasFill) fill = new Color(0.085f, 0.012f, 0.01f, 0.98f);
-                if (hasOff) _normal = Blend(fill, off);
-                if (hasHover) _hover = Blend(fill, hover);
-
-                LethalMenuUIPlugin.L.LogInfo("[LethalMenuUI] 已读取 BaconTranslations 配色：orange=" + _orange
-                    + " border=" + _border + " normal=" + _normal + " hover=" + _hover);
-            }
-            catch (Exception e)
-            {
-                LethalMenuUIPlugin.L.LogWarning("[LethalMenuUI] 读取 BaconTranslations 配色失败，改用内置配色: " + e.Message);
-            }
-        }
-
-        /// <summary>把半透明叠色合成成不透明底色。</summary>
-        private static Color Blend(Color background, Color overlay)
-        {
-            float a = Mathf.Clamp01(overlay.a);
-            return new Color(
-                overlay.r * a + background.r * (1f - a),
-                overlay.g * a + background.g * (1f - a),
-                overlay.b * a + background.b * (1f - a),
-                1f);
-        }
-
-        private static bool ReadColor(Type type, string fieldName, out Color value)
-        {
-            value = default(Color);
-            const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-            var field = type.GetField(fieldName, flags);
-            if (field == null || field.FieldType != typeof(Color)) return false;
-            value = (Color)field.GetValue(null);
-            return true;
-        }
-
-        /// <summary>按完整类型名在已加载的程序集里找类型，找不到返回 null。</summary>
-        private static Type FindType(string fullName)
-        {
-            var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-            for (int i = 0; i < assemblies.Length; i++)
-            {
-                Type found = null;
-                try
-                {
-                    found = assemblies[i].GetType(fullName, false);
-                }
-                catch (Exception)
-                {
-                    // 有些动态程序集会抛，跳过即可。
-                }
-                if (found != null) return found;
-            }
-            return null;
+            return ThemeUi.Minimal ? ThemeUi.Clear : ((hot) ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
         }
 
         /// <summary>把按钮改造成 BaconTranslations 风格（幂等，只做一次）。</summary>
@@ -205,8 +108,18 @@ namespace LethalMenuUI
             {
                 image = button.gameObject.AddComponent<Image>();
             }
-            image.sprite = null;
-            image.type = Image.Type.Simple;
+            // Classic：换成统一的圆角九宫格（与 ESC / 设置页 / 弹窗同一张贴图、同一半径）；
+            // Minimal：无底板，保持无 sprite 的全透明热区。
+            if (ThemeUi.Minimal)
+            {
+                image.sprite = null;
+                image.type = Image.Type.Simple;
+            }
+            else
+            {
+                ThemeUi.ApplyRounded(image, RoundRadius.Md);
+            }
+
             image.color = Normal;
             image.raycastTarget = true;
             button.targetGraphic = image;
@@ -221,7 +134,7 @@ namespace LethalMenuUI
             colors.highlightedColor = Color.white;
             colors.selectedColor = Color.white;
             colors.pressedColor = Color.white;
-            colors.disabledColor = new Color(0.5f, 0.5f, 0.5f, 1f);
+            colors.disabledColor = ThemeUi.Tokens.OnSurfaceSecondary;
             colors.colorMultiplier = 1f;
             colors.fadeDuration = 0.1f;
             button.colors = colors;
@@ -230,7 +143,8 @@ namespace LethalMenuUI
             {
                 var outline = button.gameObject.AddComponent<Outline>();
                 outline.effectColor = Border;
-                outline.effectDistance = new Vector2(1f, -1f);
+                outline.effectDistance = new Vector2(ThemeUi.StrokeWidthHairline, -ThemeUi.StrokeWidthHairline);
+                outline.useGraphicAlpha = true;
                 // 记一笔：这层描边是本模组加的，切回 Vanilla 时要摘掉（原版没有它）。
                 _addedOutline.Add(button);
                 // 刚挂上的描边要让缓存重新抓一次，别让 DressAll 还拿着"这按钮没描边"的旧结论。
@@ -279,6 +193,10 @@ namespace LethalMenuUI
 
         private static readonly Dictionary<Button, NativeLook> _nativeLook = new Dictionary<Button, NativeLook>();
 
+        // 已经做过「装饰层快照」的按钮：BeforeRender 每帧都会调 PrepareNative，
+        // 不记一笔的话每帧都要 GetComponentsInChildren<Image> 一次（每次分配一个数组）。
+        private static readonly HashSet<Button> _prepared = new HashSet<Button>();
+
         /// <summary>本模组自己挂上去的描边：切回 Vanilla 时要摘掉，原版没有这层 Outline。</summary>
         private static readonly HashSet<Button> _addedOutline = new HashSet<Button>();
 
@@ -312,6 +230,7 @@ namespace LethalMenuUI
             _nativeLook.Clear();
             _addedOutline.Clear();
             _decor.Clear();
+            _prepared.Clear();
         }
 
         /// <summary>
@@ -325,6 +244,9 @@ namespace LethalMenuUI
             if (ThemeBlacklist.IsExcluded(button)) return;
 
             CaptureNativeLook(button);
+
+            // 每帧（BeforeRender）都会走到这里：第一次做完整套快照，之后直接返回，避免每帧分配组件数组。
+            if (!_prepared.Add(button)) return;
 
             var images = button.GetComponentsInChildren<Image>(true);
             for (int i = 0; i < images.Length; i++)
@@ -443,7 +365,37 @@ namespace LethalMenuUI
             }
         }
 
-        /// <summary>按选中状态给背景上色（原版靠 SelectionHighlight 图形，这里改成整块换色）。</summary>
+        /// <summary>
+        /// 单个按钮的底色/描边过渡状态。目标变化时从头走 160ms 的衰减曲线，
+        /// 静止后 Running 归 false，每帧只剩两次目标比对，不产生网格重建。
+        /// </summary>
+        private sealed class PlateTween
+        {
+            internal Color From;
+            internal Color To;
+            internal Color BorderFrom;
+            internal Color BorderTo;
+            internal float Elapsed;
+            internal bool Running;
+        }
+
+        /// <summary>按按钮实例 ID 记过渡状态；场景切换或回 Vanilla 时整表清掉。</summary>
+        private static readonly Dictionary<int, PlateTween> _plates = new Dictionary<int, PlateTween>();
+
+        /// <summary>
+        /// 作废所有过渡状态：换按钮集合、场景重载、切回 Vanilla 时调用，
+        /// 避免拿已销毁实例的旧颜色当起点。
+        /// </summary>
+        internal static void ClearPlates()
+        {
+            if (_plates.Count > 0) _plates.Clear();
+            if (_underlineGrow.Count > 0) _underlineGrow.Clear();
+        }
+
+        /// <summary>
+        /// 底色 + 描边按 miuix 的口径过渡：悬停/选中 160ms 衰减到位，不再瞬切。
+        /// 每帧幂等调用即可；首次见到的按钮直接落位，避免刚进菜单时看到一段莫名其妙的颜色爬行。
+        /// </summary>
         internal static void Tint(Button button, bool highlight)
         {
             if (button == null) return;
@@ -453,13 +405,65 @@ namespace LethalMenuUI
             if (!ThemeUi.Styled) return;
 
             var image = button.targetGraphic as Image;
-            if (image == null) return;
-            var target = highlight ? Hover : Normal;
-            if (image.color != target) image.color = target;
+            var outline = button.GetComponent<Outline>();
+
+            Color wantPlate = highlight ? Hover : Normal;
+            Color wantBorder = BorderFor(highlight);
+
+            int id = button.GetInstanceID();
+            PlateTween state;
+            if (!_plates.TryGetValue(id, out state))
+            {
+                state = new PlateTween();
+                state.From = wantPlate;
+                state.To = wantPlate;
+                state.BorderFrom = wantBorder;
+                state.BorderTo = wantBorder;
+                state.Elapsed = 0f;
+                state.Running = false;
+                _plates[id] = state;
+
+                if (image != null && image.color != wantPlate) image.color = wantPlate;
+                if (outline != null && outline.effectColor != wantBorder) outline.effectColor = wantBorder;
+                return;
+            }
+
+            // 目标变了（悬停进出 / 选中切换 / 主题切换）：从当前实际颜色起步重新计时。
+            if (state.To != wantPlate || state.BorderTo != wantBorder)
+            {
+                state.From = image != null ? image.color : state.To;
+                state.To = wantPlate;
+                state.BorderFrom = outline != null ? outline.effectColor : state.BorderTo;
+                state.BorderTo = wantBorder;
+                state.Elapsed = 0f;
+                state.Running = true;
+            }
+
+            if (state.Running)
+            {
+                // 切场景后第一帧的 unscaledDeltaTime 可能很大，夹一下免得过渡直接跳完。
+                state.Elapsed += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+                float raw = Mathf.Clamp01(state.Elapsed / UiMotion.HoverDuration);
+                float eased = UiMotion.CurveValue(MotionCurve.StandardDecelerate, raw);
+                if (image != null) image.color = UiMotion.LerpColor(state.From, state.To, eased);
+                if (outline != null) outline.effectColor = UiMotion.LerpColor(state.BorderFrom, state.BorderTo, eased);
+                if (raw >= 1f) state.Running = false;
+                return;
+            }
+
+            // 静止态：只兜底被外部改写过的值（原版按钮状态机会周期性重刷底图颜色）。
+            if (image != null && image.color != state.To) image.color = state.To;
+            if (outline != null && outline.effectColor != state.BorderTo) outline.effectColor = state.BorderTo;
         }
 
         /// <summary>每个主菜单按钮对应一条选中横线（Minimal 主题用）。</summary>
         private static readonly Dictionary<Button, Image> Underlines = new Dictionary<Button, Image>();
+
+        /// <summary>
+        /// Minimal 选中横线的展开进度（0→1）：选中瞬间从文字中心向两侧长出，260ms 到位。
+        /// 未选中时条目直接丢弃，下次选中重新开始，不留半截状态。
+        /// </summary>
+        private static readonly Dictionary<Button, float> _underlineGrow = new Dictionary<Button, float>();
 
         /// <summary>
         /// 取（或创建）按钮文字下方的横线。横线是按钮的子物体，raycastTarget=false，
@@ -483,8 +487,8 @@ namespace LethalMenuUI
             rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
             rt.localScale = Vector3.one;
-            rt.sizeDelta = new Vector2(72f, ThemeUi.MenuUnderlineHeight);
-            rt.anchoredPosition = new Vector2(0f, -18f);
+            rt.sizeDelta = new Vector2(ThemeUi.Space8 + ThemeUi.Space7, ThemeUi.MenuUnderlineHeight);
+            rt.anchoredPosition = new Vector2(0f, -(ThemeUi.Space5 + ThemeUi.Space1));
 
             var image = go.GetComponent<Image>();
             image.sprite = null;
@@ -515,6 +519,8 @@ namespace LethalMenuUI
                 {
                     hidden.gameObject.SetActive(false);
                 }
+                // Classic 下横线不参与表现，进度一并清掉，免得切回 Minimal 时从半截宽度长出来。
+                _underlineGrow.Remove(button);
                 return;
             }
 
@@ -526,19 +532,21 @@ namespace LethalMenuUI
                 underline.gameObject.SetActive(selected);
             }
 
-            if (!selected) return;
+            if (!selected)
+            {
+                _underlineGrow.Remove(button);
+                return;
+            }
 
-            if (underline.color != ThemeUi.Accent) underline.color = ThemeUi.Accent;
-
-            float width = 72f;
-            float y = -18f;
+            float width = ThemeUi.Space8 + ThemeUi.Space7;
+            float y = -(ThemeUi.Space5 + ThemeUi.Space1);
             if (label != null)
             {
                 float pref = label.preferredWidth;
                 if (!float.IsNaN(pref) && !float.IsInfinity(pref) && pref > 1f)
                 {
                     // 比文字略长一点点，视觉上像「托住这一行字」，而不是一条游离的长线。
-                    width = pref + 10f;
+                    width = pref + ThemeUi.Space3 + ThemeUi.Space1;
                 }
 
                 float fontSize = label.fontSize > 0f ? label.fontSize : 20f;
@@ -548,13 +556,31 @@ namespace LethalMenuUI
                 y = textBottom - 2.6f - ThemeUi.MenuUnderlineHeight * 0.5f;
             }
 
+            // 展开进度 0→1 走 260ms 衰减曲线。pivot 在中心，所以宽度增长看起来是
+            // 「从文字中心向两侧推开」，这正是 miuix 底栏指示条的进入方式，而不是硬切一条线出来。
+            float grow;
+            if (!_underlineGrow.TryGetValue(button, out grow)) grow = 0f;
+            grow = Mathf.Min(1f, grow + Mathf.Min(Time.unscaledDeltaTime, 0.05f) / UiMotion.SlideDuration);
+            _underlineGrow[button] = grow;
+
+            float eased = UiMotion.CurveValue(MotionCurve.StandardDecelerate, grow);
+            float drawWidth = width * Mathf.Lerp(0.32f, 1f, eased);
+
+            // 宽度和透明度一起进来：只宽度不透明度会在起点露出一个突兀的小方块。
+            Color accent = ThemeUi.Accent;
+            var drawColor = ThemeUi.WithAlpha(accent, accent.a * eased);
+            if (underline.color != drawColor)
+            {
+                underline.color = drawColor;
+            }
+
             var rt = underline.rectTransform;
             if (rt != null)
             {
-                if (Mathf.Abs(rt.sizeDelta.x - width) > 0.3f
+                if (Mathf.Abs(rt.sizeDelta.x - drawWidth) > 0.2f
                     || Mathf.Abs(rt.sizeDelta.y - ThemeUi.MenuUnderlineHeight) > 0.01f)
                 {
-                    rt.sizeDelta = new Vector2(width, ThemeUi.MenuUnderlineHeight);
+                    rt.sizeDelta = new Vector2(drawWidth, ThemeUi.MenuUnderlineHeight);
                 }
 
                 if (Mathf.Abs(rt.anchoredPosition.y - y) > 0.3f)
@@ -673,6 +699,8 @@ namespace LethalMenuUI
         private static readonly Dictionary<Button, CanvasGroup> _groupCache = new Dictionary<Button, CanvasGroup>();
         private static readonly Dictionary<Button, CanvasRenderer> _rendererCache = new Dictionary<Button, CanvasRenderer>();
         private static readonly Dictionary<Button, TextMeshProUGUI[]> _labelCache = new Dictionary<Button, TextMeshProUGUI[]>();
+        // 按钮子树里的全部 Image（含装饰层）：BeforeRender 每帧都要过一遍，缓存数组避免每帧分配。
+        private static readonly Dictionary<Button, Image[]> _decorCache = new Dictionary<Button, Image[]>();
 
         // 描边同理：主题重活每 0.25 秒会对每个按钮取一次 Outline，走的是原生组件查找（每次都要过一遍组件表）。
         // 抓到就记住，Rebind 时清空。
@@ -718,7 +746,6 @@ namespace LethalMenuUI
         internal static void MarkThemeDirty() { _themeDirty = true; }
 
         private static bool _forceRestack;
-        private static float _nextTintForce;
         private static float _fittedFont = -1f;
         private static readonly HashSet<TextMeshProUGUI> _fitLogged = new HashSet<TextMeshProUGUI>();
         private static Canvas _canvasRoot;
@@ -764,9 +791,8 @@ namespace LethalMenuUI
                 }
             }
 
-            // 调试命令通道放在最前面：验证公告时需要一边开着子页面、一边切主题、一边截图，
-            // 排在布局开关后面的话这些场景下命令根本读不到。
-            if (LethalMenuUIPlugin.CfgCmdHook.Value) PollCmd();
+            // 调试命令通道已移到 Runner 每帧统一轮询（EscUi/游戏内场景也要能用 esc:open 等指令，
+            // 不能只在主菜单场景的 MenuUi.Tick 里轮询）。
 
             // Vanilla：原版不改变 —— 布局、文字、着色、公告置顶、淡入动画一律不执行，
             // 只把前两套主题可能留下的改动按快照还回原版。闸门必须放在 PollCmd 之后，
@@ -1863,9 +1889,12 @@ namespace LethalMenuUI
             _groupCache.Clear();
             _rendererCache.Clear();
             _labelCache.Clear();
+            _decorCache.Clear();
             _fittedSize.Clear();
             _rawText.Clear();
             _tinted.Clear();
+            // 按钮集合换了：过渡状态的起点颜色全部作废，下一帧按新实例重新落位。
+            BaconStyle.ClearPlates();
             _outlineCache.Clear();
             // 排除名单的判定缓存也挂在实例上，换了按钮集合就得重算。
             ThemeBlacklist.InvalidateCache();
@@ -2188,9 +2217,12 @@ namespace LethalMenuUI
                     {
                         face = l.fontSharedMaterial.GetColor("_FaceColor");
                     }
+                    var crDbg = l.canvasRenderer;
+                    var crCol = crDbg != null ? crDbg.GetColor() : Color.clear;
                     sb.AppendLine(tag + " " + b.name + " -> label=" + l.name
                         + " enabled=" + l.enabled
                         + " color=" + l.color.r.ToString("F3") + "," + l.color.g.ToString("F3") + "," + l.color.b.ToString("F3")
+                        + " cr=" + crCol.r.ToString("F3") + "," + crCol.g.ToString("F3") + "," + crCol.b.ToString("F3") + "," + crCol.a.ToString("F3")
                         + " grad=" + l.enableVertexGradient
                         + " mat=" + matName
                         + " face=" + face.r.ToString("F3") + "," + face.g.ToString("F3") + "," + face.b.ToString("F3")
@@ -2227,14 +2259,30 @@ namespace LethalMenuUI
             // 抄晚了就只能抄到"已经被我们改过的样子"，Vanilla 再也还不回去。
             BaconStyle.PrepareNative(button);
 
-            var image = button.GetComponent<Image>();
+            var image = ImageOf(button);
             if (image != null && image.sprite != null)
             {
-                image.sprite = null;
-                image.type = Image.Type.Simple;
+                // 原版选中/悬停时会往底图上塞回 UISprite（一圈绿色描边）。
+                // Classic 要保住主题的圆角九宫格：发现被塞回别的 sprite 就立刻换回圆角；
+                // Minimal / Vanilla 维持原逻辑（无 sprite 的纯色热区）。
+                if (ThemeUi.Styled && !ThemeUi.Minimal)
+                {
+                    ThemeUi.ApplyRounded(image, RoundRadius.Md);
+                }
+                else
+                {
+                    image.sprite = null;
+                    image.type = Image.Type.Simple;
+                }
             }
 
-            var images = button.GetComponentsInChildren<Image>(true);
+            Image[] images;
+            if (!_decorCache.TryGetValue(button, out images))
+            {
+                images = button.GetComponentsInChildren<Image>(true);
+                _decorCache[button] = images;
+            }
+
             for (int i = 0; i < images.Length; i++)
             {
                 var child = images[i];
@@ -2284,7 +2332,7 @@ namespace LethalMenuUI
             {
                 if (button == null || !button.gameObject.activeInHierarchy) continue;
 
-                var image = button.GetComponent<UnityEngine.UI.Image>();
+                var image = ImageOf(button);
                 if (image != null)
                 {
                     if (!image.enabled) image.enabled = true;
@@ -2295,8 +2343,7 @@ namespace LethalMenuUI
 
                 SuppressOriginalDecor(button);
 
-                var label = button.GetComponentInChildren<TextMeshProUGUI>(true);
-                if (label == null) continue;
+                if (LabelsOf(button).Length == 0) continue;
                 PaintLabels(button);
             }
 
@@ -2341,7 +2388,8 @@ namespace LethalMenuUI
         /// </summary>
         private static void PaintLabels(Button button)
         {
-            var labels = button.GetComponentsInChildren<TextMeshProUGUI>(true);
+            // 每帧都会调用：用缓存的标签数组，不再每帧 GetComponentsInChildren 分配新数组。
+            var labels = LabelsOf(button);
             foreach (var label in labels)
             {
                 if (label == null) continue;
@@ -2358,6 +2406,18 @@ namespace LethalMenuUI
                     {
                         shared.SetColor("_FaceColor", Color.white);
                         label.SetMaterialDirty();
+                    }
+                }
+
+                // 原版主菜单按钮会按「选中/未选中」给文字叠一层 CanvasRenderer 乘色（选中亮、未选中压暗），
+                // 只写 label.color 压不住它。这里把乘色一并归白，文字亮度只由主题字色决定。
+                var cr = label.canvasRenderer;
+                if (cr != null)
+                {
+                    var tint = cr.GetColor();
+                    if (tint.r < 0.99f || tint.g < 0.99f || tint.b < 0.99f || tint.a < 0.99f)
+                    {
+                        cr.SetColor(Color.white);
                     }
                 }
 
@@ -2732,7 +2792,7 @@ namespace LethalMenuUI
         /// 自动化验证用的小钩子：dumps\cmd.txt 里写 click:HostButton 就会直接 Invoke 那个按钮的 onClick
         /// （这游戏主菜单对合成鼠标事件不响应，只能从内部触发）。执行完自动删文件。
         /// </summary>
-        private static void PollCmd()
+        internal static void PollCmd()
         {
             if (Time.unscaledTime < _nextCmdPoll) return;
             _nextCmdPoll = Time.unscaledTime + 0.5f;
@@ -3237,7 +3297,7 @@ namespace LethalMenuUI
             var image = go.GetComponent<Image>();
             image.sprite = null;
             image.type = Image.Type.Simple;
-            image.color = ThemeUi.Vanilla ? new Color(0f, 0f, 0f, 0f) : BaconStyle.Normal;
+            image.color = ThemeUi.Vanilla ? ThemeUi.Clear : BaconStyle.Normal;
             image.raycastTarget = true;
 
             button.targetGraphic = image;
@@ -3534,15 +3594,16 @@ namespace LethalMenuUI
 
                 _dressed.Clear();
                 _tinted.Clear();
+                // 回 Vanilla 时过渡状态一并作废，避免切回 Styled 后从上一套主题的颜色爬过来。
+                BaconStyle.ClearPlates();
                 return;
             }
 
             var selected = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
 
-            // 底图颜色只在"选中状态变了"时写，外加每 0.5s 一次兜底重刷：
-            // 原版的选中高亮自己会改颜色，靠脏检查 + 低频保底比每帧盲写省得多。
-            bool force = Time.unscaledTime >= _nextTintForce;
-            if (force) _nextTintForce = Time.unscaledTime + 0.5f;
+            // 底图与描边改由 Tint 内部的过渡状态机托管：这里每帧调用一次，
+            // 目标没变时 Tint 只做两次数值比对就返回，真正动色的那 160ms 才写 Image.color。
+            // （原先的「脏检查 + 每 0.5s 兜底重刷」已由状态机接管，瞬切手感也一并去掉。）
 
             foreach (var button in _buttons)
             {
@@ -3550,6 +3611,9 @@ namespace LethalMenuUI
 
                 // 黑名单整棵子树跳过：底图 alpha、描边、字色、字距、高亮、横线一个都不写。
                 if (ThemeBlacklist.IsExcluded(button)) continue;
+
+                // 当前是否处于选中/键盘焦点态：底边线亮度与底块亮度都按它取值，提前算一次共用。
+                bool highlight = selected != null && selected == button.gameObject;
 
                 int id = button.GetInstanceID();
                 if (_dressed.Add(id))
@@ -3569,16 +3633,26 @@ namespace LethalMenuUI
 
                     // Minimal 主题没有底色块：底图必须保持全透明，这里绝不能再把 alpha 拉回 1，
                     // 否则屏幕上会重新出现一块实心色块。底图依然 raycastTarget，热区不变。
-                    if (!ThemeUi.Minimal && image.color.a < 0.99f)
+                    // Classic 底块本身带 0.96 透明度（半透出背景），只有被原版压到近乎全透明时才拉回常态色。
+                    if (!ThemeUi.Minimal)
                     {
-                        image.color = new Color(image.color.r, image.color.g, image.color.b, 1f);
+                        if (image.color.a < 0.5f)
+                        {
+                            image.color = BaconStyle.Normal;
+                        }
+
+                        // 热切主题（Minimal → Classic）时 Dress 不会重跑，这里兜底把圆角九宫格补回来。
+                        if (image.sprite != ThemeUi.RoundSprite() || image.type != Image.Type.Sliced)
+                        {
+                            ThemeUi.ApplyRounded(image, RoundRadius.Md);
+                        }
                     }
 
-                    // 边框同理：Classic 保留橙色细框，Minimal 把描边设成全透明（等于无边框）。
+                    // 边框：Classic 静息压到 62% 橙、悬停/选中满亮；Minimal 描边全透明（等于无边框）。
                     var outline = OutlineOf(button);
                     if (outline != null)
                     {
-                        var wantBorder = BaconStyle.Border;
+                        var wantBorder = BaconStyle.BorderFor(highlight);
                         if (outline.effectColor != wantBorder) outline.effectColor = wantBorder;
                     }
                 }
@@ -3630,13 +3704,9 @@ namespace LethalMenuUI
                     }
                 }
 
-                bool highlight = selected != null && selected == button.gameObject;
-                bool lastHighlight = false;
-                if (force || !_tinted.TryGetValue(button, out lastHighlight) || lastHighlight != highlight)
-                {
-                    _tinted[button] = highlight;
-                    BaconStyle.Tint(button, highlight);
-                }
+                // 每帧推进一次过渡：目标变化才真的动，静止后仅两次数值比对。
+                _tinted[button] = highlight;
+                BaconStyle.Tint(button, highlight);
 
                 // 选中横线放在最后：先把底色/描边/字色都压好，再决定这条线要不要露出来。
                 BaconStyle.RefreshUnderline(button, highlight, label);
@@ -3651,11 +3721,14 @@ namespace LethalMenuUI
             }
         }
 
-        /// <summary>克隆按钮的原版外观快照：Classic 主题下按这份快照原样还原，等于从没被改过。</summary>
+        /// <summary>克隆按钮的原版外观快照：切回 Vanilla 时按这份快照逐项还原。</summary>
         private sealed class ExtraLook
         {
             internal Color Image;
+            internal Sprite Sprite;
+            internal Image.Type ImgType;
             internal Color Border;
+            internal bool HasOutline;
             internal Selectable.Transition Transition;
             internal Color LabelColor;
             internal float Spacing;
@@ -3664,11 +3737,16 @@ namespace LethalMenuUI
 
         private static readonly Dictionary<Button, ExtraLook> _extraLook = new Dictionary<Button, ExtraLook>();
 
+        // 本模组为克隆按钮补挂的 Outline（原版克隆按钮有的没有描边）：Vanilla 还原时连组件一起摘掉。
+        private static readonly HashSet<Button> _extraOutlineAdded = new HashSet<Button>();
+
         /// <summary>
         /// 克隆按钮的主题接管。这些按钮是别的模组（LethalConfig 等）在主菜单里 Clone 原版按钮造出来的，
         /// 天生带原版那套深红底块 + 橙框，且不在 _buttons 里，之前一直没进主题体系。
-        /// Classic：一律原样（底块、边框、字色全部走快照还原），不碰任何外观；
-        /// Minimal：只改看得见的三样东西 —— 底图色转全透明、描边色转全透明、字色转裸橙红并把字距对齐原生按钮。
+        /// 0.0.2 起 Classic 与 Minimal 都按统一主题处理：
+        ///   Classic：圆角暗色底块 + 主题橙细边 + 高亮橙字，与原生按钮完全同款；
+        ///   Minimal：底图/描边全透明 + 裸橙字 + 选中横线。
+        /// Vanilla：按快照逐项还原。
         /// 功能面一律不动：Image 仍是按钮的 targetGraphic 且 raycastTarget 保持 true（热区尺寸不变），
         /// RectTransform 不碰（位置不变），onClick 不碰（点击照旧展开/收起模组配置面板）。
         /// </summary>
@@ -3690,7 +3768,10 @@ namespace LethalMenuUI
                 // 第一次碰到这个按钮时它还是原版样子，先把外观记下来。
                 look = new ExtraLook();
                 look.Image = image != null ? image.color : Color.clear;
+                look.Sprite = image != null ? image.sprite : null;
+                look.ImgType = image != null ? image.type : Image.Type.Simple;
                 look.Border = outline != null ? outline.effectColor : Color.clear;
+                look.HasOutline = outline != null;
                 look.Transition = button.transition;
                 look.LabelColor = label != null ? label.color : Color.clear;
                 look.Spacing = label != null ? label.characterSpacing : 0f;
@@ -3698,35 +3779,44 @@ namespace LethalMenuUI
                 _extraLook[button] = look;
             }
 
-            if (!ThemeUi.Minimal)
+            if (!ThemeUi.Styled)
             {
-                // Classic：还原快照。快照缺失（比如按钮在 Minimal 下才第一次被看到）就退回原版配色常量。
+                // Vanilla：整个还原回快照（原版外观一个字都不改）。
+                if (_extraOutlineAdded.Remove(button))
+                {
+                    var added = button.GetComponent<Outline>();
+                    if (added != null) UnityEngine.Object.Destroy(added);
+                    outline = null;
+                    _outlineCache.Remove(button);
+                }
+
                 if (image != null)
                 {
-                    var wantImage = look.Image.a > 0.001f ? look.Image : BaconStyle.Normal;
-                    if (image.color != wantImage) image.color = wantImage;
+                    if (image.sprite != look.Sprite) image.sprite = look.Sprite;
+                    if (image.type != look.ImgType) image.type = look.ImgType;
+                    if (image.color != look.Image) image.color = look.Image;
                 }
 
                 if (outline != null)
                 {
-                    var wantBorder = look.Border.a > 0.001f ? look.Border : BaconStyle.Border;
-                    if (outline.effectColor != wantBorder) outline.effectColor = wantBorder;
+                    if (outline.effectColor != look.Border) outline.effectColor = look.Border;
+                    if (!outline.enabled) outline.enabled = true;
                 }
 
                 if (button.transition != look.Transition) button.transition = look.Transition;
 
                 if (label != null)
                 {
-                    var wantLabel = look.LabelColor.a > 0.001f ? look.LabelColor : BaconStyle.Orange;
-                    if (label.color != wantLabel) label.color = wantLabel;
+                    if (label.color != look.LabelColor) label.color = look.LabelColor;
                     if (Mathf.Abs(label.characterSpacing - look.Spacing) > 0.01f) label.characterSpacing = look.Spacing;
                     if (!string.IsNullOrEmpty(look.RawText) && label.text != look.RawText) label.text = look.RawText;
                 }
 
-                // Classic 下克隆按钮本来就靠自己的底色块表达选中，横线不参与。
                 BaconStyle.RefreshUnderline(button, false, label);
                 return;
             }
+
+            bool minimal = ThemeUi.Minimal;
 
             if (image != null)
             {
@@ -3735,12 +3825,38 @@ namespace LethalMenuUI
                 if (!image.raycastTarget) image.raycastTarget = true;
                 // 不关过渡的话，鼠标一移上去 Button 就把 highlightedColor 乘回来，深红块又冒出来了。
                 if (button.transition != Selectable.Transition.None) button.transition = Selectable.Transition.None;
-                if (image.color != ThemeUi.Clear) image.color = ThemeUi.Clear;
+
+                if (minimal)
+                {
+                    ThemeUi.ApplySquare(image);
+                    if (image.color != ThemeUi.Clear) image.color = ThemeUi.Clear;
+                }
+                else
+                {
+                    ThemeUi.ApplyRounded(image, RoundRadius.Md);
+                    var wantFill = selected ? ThemeUi.Tokens.PlateHover : ThemeUi.Tokens.PlateIdle;
+                    if (image.color != wantFill) image.color = wantFill;
+                }
             }
 
-            if (outline != null && outline.effectColor != ThemeUi.Clear) outline.effectColor = ThemeUi.Clear;
+            // Classic 克隆按钮若原本没有描边，补挂一层主题细边（记在 _extraOutlineAdded 里，Vanilla 时摘掉）。
+            if (outline == null && !minimal)
+            {
+                outline = button.gameObject.AddComponent<Outline>();
+                outline.effectDistance = new Vector2(ThemeUi.StrokeWidthHairline, -ThemeUi.StrokeWidthHairline);
+                outline.useGraphicAlpha = true;
+                _extraOutlineAdded.Add(button);
+                _outlineCache.Remove(button);
+            }
 
-            // 克隆按钮自带原版的选中高亮图形，Minimal 下要跟原生按钮一样收起来（改由文字下方横线表达）。
+            if (outline != null)
+            {
+                var wantBorder = minimal ? ThemeUi.Clear : ((selected) ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
+                if (outline.effectColor != wantBorder) outline.effectColor = wantBorder;
+                if (!outline.enabled) outline.enabled = true;
+            }
+
+            // 克隆按钮自带原版的选中高亮图形：两套主题都由我们自己的底块/横线表达选中，收起原版高亮。
             var highlight = button.transform.Find("SelectionHighlight");
             if (highlight != null && highlight.gameObject.activeSelf) highlight.gameObject.SetActive(false);
 
@@ -3749,12 +3865,12 @@ namespace LethalMenuUI
                 var l = labels[i];
                 if (l == null) continue;
                 if (l.color != ThemeUi.AccentText) l.color = ThemeUi.AccentText;
-                // Minimal 只改字色，字距/字重/描边照旧恢复原版（克隆按钮的字体同样属于本地化中文）。
+                // 主题只改字色，字距/字重/描边照旧恢复原版（克隆按钮的字体同样属于本地化中文）。
                 FontGuard.RestoreSpacing(l);
                 FontGuard.RestoreStyle(l);
                 FontGuard.RestoreEdge(l);
 
-                // 原生按钮在 Minimal 下都把 "> " 前缀剥掉了，克隆按钮也要剥，否则同一列字对不齐。
+                // 原生按钮都剥掉了 "> " 前缀，克隆按钮也要剥，否则同一列字对不齐。
                 var raw = (i == 0 && !string.IsNullOrEmpty(look.RawText)) ? look.RawText : l.text;
                 if (!string.IsNullOrEmpty(raw))
                 {
@@ -3767,7 +3883,7 @@ namespace LethalMenuUI
                 }
             }
 
-            BaconStyle.RefreshUnderline(button, selected, label);
+            BaconStyle.RefreshUnderline(button, minimal && selected, label);
         }
 
         /// <summary>清掉已经销毁的克隆按钮快照，还活着的一条都不动。</summary>

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
@@ -110,6 +110,28 @@ internal static class PlayerCardUi
 		// 已经挂上音量监听的滑条对象：卡片重建后滑条可能换实例，靠它判断要不要补挂。
 		public Slider SliderBoundTo;
 
+		// 外观过渡器：卡片底色 / 滑条填充 / 静音底各一条通道，避免逐帧硬切。
+		public StateTransition BgState;
+
+		public Color BgWant;
+
+		public StateTransition FillState;
+
+		public Color FillWant;
+
+		public StateTransition MuteState;
+
+		public Color MuteWant;
+
+		// 原版滑条子图（Background / Fill / Handle）被改色改圆角前的快照，切回 Vanilla 时逐项写回。
+		public List<Image> SliderImgs;
+
+		public List<Color> SliderColors;
+
+		public List<Sprite> SliderSprites;
+
+		public List<Image.Type> SliderTypes;
+
 		// 这张卡对应的 playerListSlots 下标缓存，省掉每帧反查。
 		public int SlotCache = -1;
 
@@ -137,54 +159,71 @@ internal static class PlayerCardUi
 
 	}
 
-	private static readonly Color BtnGreen;
+	// ================= 卡片配色（0.0.2 起统一从 ThemeUi 令牌派生）=================
+	// 之前这里是一整组写死的深蓝/深红/纯白，和主菜单、ESC、设置页各说各话；
+	// 现在全部改成按主题取值的属性，切主题即时生效，且与其它面板共用同一套语义色。
+	private static Color BtnGreen { get { return ThemeUi.Tokens.Success; } }
 
-	private static readonly Color BtnBlue;
+	// Profile 等中性操作按钮：统一暗色操作底（不再用一套孤立的蓝色）。
+	private static Color BtnBlue { get { return ThemeUi.Tokens.SecondaryContainer; } }
 
-	private static readonly Color BtnRed;
+	// 踢出 / 静音 / 离开确认等破坏性操作：统一危险语义暗底。
+	private static Color BtnRed { get { return ThemeUi.Tokens.ErrorContainer; } }
 
-	private static readonly Color CardBg;
+	// 卡片底板与细边：Classic 是半透明暖炭卡片 + 淡橙细线，Minimal 无底板。
+	private static Color CardBg { get { return ThemeUi.Tokens.SurfaceContainer; } }
 
-	private static readonly Color CardLine;
+	private static Color CardLine { get { return ThemeUi.Tokens.CardBorder; } }
 
-	private static readonly Color BarColor;
+	private static Color BarColor { get { return ThemeUi.Tokens.ScrollbarThumb; } }
 
-	private static readonly Color BarHotColor;
+	// 说话热条 / 滑条进度统一用主题橙。
+	private static Color BarHotColor { get { return ThemeUi.Tokens.ScrollbarThumbHover; } }
 
-	private static readonly Color BarTrackColor;
+	private static Color BarTrackColor { get { return ThemeUi.Tokens.ScrollbarTrack; } }
 
-	private static readonly Color HeadLineColor;
+	// 船员标题下方分隔线：统一的主题弱分隔线。
+	private static Color HeadLineColor { get { return ThemeUi.Tokens.DividerLine; } }
 
-	private static readonly Color AvatarRing;
+	// 头像框描边：Classic 主题橙，Minimal 无边框。
+	private static Color AvatarRing { get { return ThemeUi.Tokens.AvatarRing; } }
 
-	private static readonly Color BtnIdle;
+	// 卡片内中性按钮底（静音 / 应用 / 音量框按钮）。
+	private static Color BtnIdle { get { return ThemeUi.Tokens.SecondaryContainer; } }
 
 	// 我们自建的细轨：极淡的一条白线，只用来标出可拖范围。
-	private static readonly Color SliderTrack;
+	private static Color SliderTrack { get { return ThemeUi.Tokens.SliderTrack; } }
 
 	// 原版滑条自带的底槽：全透明，等于把它抹掉（用户明确要"背景透明"）。
-	private static readonly Color SliderBlank;
+	private static Color SliderBlank { get { return ThemeUi.Clear; } }
 
-	private static readonly Color SliderFill;
+	// 滑条进度：主题橙（与边框、下划线同一根色）。
+	private static Color SliderFill { get { return ThemeUi.Tokens.SliderFill; } }
 
-	// 滑条被静音压掉时用的填充色：暗红，和 MUTE 按钮的 BtnRed 同族但更闷，不抢眼。
-	private static readonly Color SliderFillMute;
+	// 滑条被静音压掉时用的填充色：暗红，和危险语义同族但更闷，不抢眼。
+	private static Color SliderFillMute { get { return ThemeUi.Tokens.SliderFillMute; } }
 
-	private static readonly Color ButtonLabel;
+	private static Color ButtonLabel { get { return ThemeUi.Tokens.OnSurface; } }
 
 	// 名字色：直接取自游戏里"玩家已死亡"名牌的红色（从截图取色约 RGB 251,72,52）。
 	// 用户要求 ESC 列表里的名字跟死亡观战的名字一个色 —— 所以就用这一支红，
 	// 不要再自己调暖白，暖白在暗底上跟原版那一套完全不是一个味道。
-	private static readonly Color NameRed;
+	private static Color NameRed { get { return ThemeUi.Tokens.Error; } }
 
-	// 百分比输入框：平时一层极淡的白底（不抢滑条），编辑中提亮一档，
+	// 百分比输入框：平时一层极淡的白底（不抢滑条），编辑中切到主题橙半透底，
 	// 玩家一眼就知道"现在敲的数字会写进这里"。
-	private static readonly Color FieldBg;
+	private static Color FieldBg { get { return ThemeUi.Tokens.FieldBackground; } }
 
-	private static readonly Color FieldBgEdit;
+	private static Color FieldBgEdit { get { return ThemeUi.Tokens.FieldBackgroundEdit; } }
 
-	// 麦克风图标与勾都用手绘小图，颜色统一是"比按钮文字再暗一点"的白。
-	private static readonly Color MicInk;
+	// 麦克风图标与勾都用手绘小图，颜色统一是"比按钮文字再暗一点"的暖白。
+	private static Color MicInk { get { return ThemeUi.Tokens.OnSurfaceVariantActions; } }
+
+	// 卡片悬停底板：比常态高一档的表面色，鼠标扫过整卡微亮，与其它面板的 hover 语汇对齐。
+	private static Color CardHoverBg { get { return ThemeUi.Tokens.SurfaceContainerHigh; } }
+
+	// 按钮按下的压暗：只调透明度，不写死任何 RGB，始终跟随主题当前色。
+	private static Color PressedInk { get { return ThemeUi.WithAlpha(Color.white, 1f - ThemeUi.StateAlphaPressed); } }
 
 	// 同一时刻只允许一张卡的输入框处于编辑态：记槽位、记卡片、记已经敲进去的字符。
 	// 键盘走 Input System 反射（游戏就是新输入系统，UnityEngine.Input 那套在这里是死的）。
@@ -441,6 +480,8 @@ internal static class PlayerCardUi
 		// 所以清卡片之前先把它们逐个拆掉。
 		foreach (KeyValuePair<int, Card> item in _cards)
 		{
+			// 过渡器也是没人管就出事：卡片引用一清，通道还会往已销毁的 Graphic 上写颜色。
+			ClearCardTransitions(item.Value);
 			if (item.Value != null && (Object)item.Value.VolRoot != (Object)null)
 			{
 				KillGo(item.Value.VolRoot);
@@ -1163,7 +1204,8 @@ internal static class PlayerCardUi
 			RectTransform rectTransform2 = ((Graphic)p.ScrollBar).rectTransform;
 			SetSizeIfChanged(rectTransform2, 8f, num2);
 			SetPosIfChanged(rectTransform2, -10f, 4f - num3 * (num - num2));
-			Color val = Color.Lerp(BarColor, BarHotColor, _barHot);
+			// 热度走 Standard 曲线缓动：滚动时亮起、停下回落都在同一族动效语言里。
+			Color val = Color.Lerp(BarColor, BarHotColor, UiMotion.CurveValue(MotionCurve.StandardDecelerate, _barHot));
 			if (((Graphic)p.ScrollBar).color != val)
 			{
 				((Graphic)p.ScrollBar).color = val;
@@ -1578,7 +1620,7 @@ internal static class PlayerCardUi
 			}
 			if ((Object)val3 != (Object)null)
 			{
-				ApplyRound(val3, BarTrackColor);
+				ApplyRound(val3, BarTrackColor, RoundRadius.Xs);
 				p.ScrollTrack = val3;
 				((Component)val3).gameObject.SetActive(false);
 			}
@@ -1591,7 +1633,7 @@ internal static class PlayerCardUi
 			component = ((Component)val8).GetComponent<Image>();
 			if ((Object)component != (Object)null)
 			{
-				ApplyRound(component, BarColor);
+				ApplyRound(component, BarColor, RoundRadius.Xs);
 				p.ScrollBar = component;
 				OrderScrollTrack(p);
 				return;
@@ -1608,7 +1650,7 @@ internal static class PlayerCardUi
 		val10.anchoredPosition = new Vector2(-10f, 4f);
 		component = val9.AddComponent<Image>();
 		((Graphic)component).raycastTarget = false;
-		ApplyRound(component, BarColor);
+		ApplyRound(component, BarColor, RoundRadius.Xs);
 		p.ScrollBar = component;
 		val9.SetActive(false);
 		OrderScrollTrack(p);
@@ -1877,6 +1919,8 @@ internal static class PlayerCardUi
 				DressNameBg(card);
 				// 头像框也每帧校一次方形：这样连"上一版已经建好、带着圆角 sprite"的老 frame
 				// 也能就地纠正，不用等卡片重建。
+				// 底板底色按悬停态平滑过渡，每拍刷新才能跟手。
+				TintCardBg(card);
 				EnsureRing(card.AvatarFrame);
 				PaintName(card.NameTmp);
 				PaintButton(card.Profile, card.ProfileLabel, BtnBlue);
@@ -2350,31 +2394,46 @@ internal static class PlayerCardUi
 		//IL_0123: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0137: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0092: Unknown result type (might be due to invalid IL or missing references)
-		if (card != null && !((Object)card.Slot == (Object)null) && (!((Object)card.Bg != (Object)null) || !((Object)((Transform)card.Bg).parent == (Object)card.Slot)))
+		// 0.0.2：卡片底板每次 Tick 都按主题重刷（旧版只在缺失时创建一次，热切主题 / Minimal 都不会更新）；
+		// 同时不再给底板挂 Outline —— 实机上 Unity Outline 作用在九宫格圆角底图上会把整张卡片
+		// 渲染成描边色的半透明色块（卡片变棕橙色），卡片视觉改由底板本身承担。
+		if (card == null || (Object)card.Slot == (Object)null)
 		{
-			Transform val = ((Transform)card.Slot).Find("LethalMenuUICardBg");
-			RectTransform val2 = (RectTransform)((val is RectTransform) ? val : null);
-			if ((Object)val2 != (Object)null)
+			return;
+		}
+
+		RectTransform bg = card.Bg;
+		if ((Object)bg == (Object)null || !((Object)((Component)bg).transform.parent == (Object)card.Slot))
+		{
+			Transform found = ((Transform)card.Slot).Find("LethalMenuUICardBg");
+			bg = found as RectTransform;
+			if ((Object)bg == (Object)null)
 			{
-				card.Bg = val2;
-				ApplyRound(((Component)val2).GetComponent<Image>(), CardBg);
-				return;
+				GameObject go = new GameObject("LethalMenuUICardBg");
+				go.transform.SetParent((Transform)card.Slot, false);
+				bg = go.AddComponent<RectTransform>();
+				bg.anchorMin = Vector2.zero;
+				bg.anchorMax = Vector2.one;
+				bg.offsetMin = Vector2.zero;
+				bg.offsetMax = Vector2.zero;
+				Image img0 = go.AddComponent<Image>();
+				((Graphic)img0).raycastTarget = false;
+				go.transform.SetAsFirstSibling();
 			}
-			GameObject val3 = new GameObject("LethalMenuUICardBg");
-			val3.transform.SetParent((Transform)card.Slot, false);
-			RectTransform val4 = val3.AddComponent<RectTransform>();
-			val4.anchorMin = Vector2.zero;
-			val4.anchorMax = Vector2.one;
-			val4.offsetMin = Vector2.zero;
-			val4.offsetMax = Vector2.zero;
-			Image val5 = val3.AddComponent<Image>();
-			ApplyRound(val5, CardBg);
-			((Graphic)val5).raycastTarget = false;
-			Outline val6 = val3.AddComponent<Outline>();
-			((Shadow)val6).effectColor = new Color(1f, 0.62f, 0.34f, 0f);
-			((Shadow)val6).effectDistance = new Vector2(1f, -1f);
-			card.Bg = val4;
-			val3.transform.SetAsFirstSibling();
+
+			card.Bg = bg;
+		}
+
+		Image img = ((Component)bg).GetComponent<Image>();
+		if ((Object)img != (Object)null)
+		{
+			ApplyRound(img, CardBg, RoundRadius.Lg);
+		}
+
+		Outline outline = ((Component)bg).GetComponent<Outline>();
+		if ((Object)outline != (Object)null)
+		{
+			Object.Destroy((Object)outline);
 		}
 	}
 
@@ -2389,76 +2448,43 @@ internal static class PlayerCardUi
 		//IL_0171: Unknown result type (might be due to invalid IL or missing references)
 		//IL_00fe: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0103: Unknown result type (might be due to invalid IL or missing references)
-		if ((Object)_roundSprite != (Object)null)
-		{
-			return _roundSprite;
-		}
-		Texture2D val = new Texture2D(32, 32, (TextureFormat)4, false);
-		((Texture)val).wrapMode = (TextureWrapMode)1;
-		((Texture)val).filterMode = (FilterMode)1;
-		Color32[] array = new Color32[1024];
-		for (int i = 0; i < 32; i++)
-		{
-			for (int j = 0; j < 32; j++)
-			{
-				float num = (float)j + 0.5f;
-				float num2 = (float)i + 0.5f;
-				float num3 = 0f;
-				float num4 = 0f;
-				if (num < 10f)
-				{
-					num3 = 10f - num;
-				}
-				else if (num > 22f)
-				{
-					num3 = num - 22f;
-				}
-				if (num2 < 10f)
-				{
-					num4 = 10f - num2;
-				}
-				else if (num2 > 22f)
-				{
-					num4 = num2 - 22f;
-				}
-				float num5 = Mathf.Clamp01(10f - Mathf.Sqrt(num3 * num3 + num4 * num4));
-				array[i * 32 + j] = new Color32(byte.MaxValue, byte.MaxValue, byte.MaxValue, (byte)Mathf.RoundToInt(num5 * 255f));
-			}
-		}
-		val.SetPixels32(array);
-		val.Apply();
-		_roundSprite = Sprite.Create(val, new Rect(0f, 0f, 32f, 32f), new Vector2(0.5f, 0.5f), 100f, 0u, (SpriteMeshType)0, new Vector4(10f, 10f, 10f, 10f));
-		return _roundSprite;
+		// 全模组统一由 ThemeUi 提供同一张 32×32、圆角 6px 的九宫格贴图。
+		return ThemeUi.RoundSprite();
 	}
 
+	// 分级圆角入口：不写档位的老调用统一按 Md 处理，保持既有观感。
+	internal static Sprite RoundSprite(RoundRadius level)
+	{
+		return ThemeUi.RoundSprite(level);
+	}
+
+	// 兼容旧调用：不写档位就按 Md 处理。
 	private static void ApplyRound(Image img, Color color, bool keepType = false)
 	{
-		//IL_0001: Unknown result type (might be due to invalid IL or missing references)
-		//IL_000c: Expected Obj, but got Unknown
-		//IL_001a: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0020: Unknown result type (might be due to invalid IL or missing references)
-		//IL_002a: Expected Obj, but got Unknown
-		//IL_002a: Expected Obj, but got Unknown
-		//IL_003b: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0040: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0049: Unknown result type (might be due to invalid IL or missing references)
-		if (!((Object)img == (Object)null))
+		ApplyRound(img, color, RoundRadius.Md, keepType);
+	}
+
+	// 分级圆角：控件按语义挑半径（Xs 细条 / Sm 小块 / Md 常规 / Lg 卡片），不再全模组共用一张圆角贴图。
+	private static void ApplyRound(Image img, Color color, RoundRadius level, bool keepType = false)
+	{
+		if ((Object)img == (Object)null)
 		{
-			Sprite val = RoundSprite();
-			if ((Object)img.sprite != (Object)val)
-			{
-				img.sprite = val;
-			}
-			// keepType：只换皮不动类型。滑条填充/拖块原版用的是 Image.Type.Filled，
-			// 一旦被改成 Sliced，fillAmount 就不再生效，视觉上就"滑条永远不会动"。
-			if (!keepType || img.type != UnityEngine.UI.Image.Type.Filled)
-			{
-				img.type = UnityEngine.UI.Image.Type.Sliced;
-			}
-			if (((Graphic)img).color != color)
-			{
-				((Graphic)img).color = color;
-			}
+			return;
+		}
+		Sprite val = RoundSprite(level);
+		if ((Object)img.sprite != (Object)val)
+		{
+			img.sprite = val;
+		}
+		// keepType：只换皮不动类型。滑条填充/拖块原版用的是 Image.Type.Filled，
+		// 一旦被改成 Sliced，fillAmount 就不再生效，视觉上就"滑条永远不会动"。
+		if (!keepType || img.type != UnityEngine.UI.Image.Type.Filled)
+		{
+			img.type = UnityEngine.UI.Image.Type.Sliced;
+		}
+		if (((Graphic)img).color != color)
+		{
+			((Graphic)img).color = color;
 		}
 	}
 
@@ -2509,7 +2535,7 @@ internal static class PlayerCardUi
 			Color color = ((Graphic)img).color;
 			if (color.a != 0f)
 			{
-				((Graphic)img).color = new Color(color.r, color.g, color.b, 0f);
+				((Graphic)img).color = ThemeUi.WithAlpha(color, 0f);
 			}
 		}
 	}
@@ -2936,7 +2962,7 @@ internal static class PlayerCardUi
 		card.VolFieldImg = ((Component)card.VolField).GetComponent<Image>();
 		Button fieldBtn = ((Component)card.VolField).gameObject.AddComponent<Button>();
 		fieldBtn.targetGraphic = (Graphic)(object)card.VolFieldImg;
-		TintButton(fieldBtn, Color.white, new Color(1f, 1f, 1f, 1f), new Color(0.82f, 0.82f, 0.82f, 1f));
+		TintButton(fieldBtn, Color.white, Color.white, PressedInk);
 		card.VolText = EnsureLabel(card.VolField, "LethalMenuUIVolText", "50%", card.NameTmp);
 		if ((Object)card.VolText != (Object)null)
 		{
@@ -2955,7 +2981,7 @@ internal static class PlayerCardUi
 		card.VolApplyImg = ((Component)card.VolApply).GetComponent<Image>();
 		Button applyBtn = ((Component)card.VolApply).gameObject.AddComponent<Button>();
 		applyBtn.targetGraphic = (Graphic)(object)card.VolApplyImg;
-		TintButton(applyBtn, Color.white, new Color(1f, 1f, 1f, 1f), new Color(0.82f, 0.82f, 0.82f, 1f));
+		TintButton(applyBtn, Color.white, Color.white, PressedInk);
 		card.VolCheckA = MakePart((Transform)card.VolApply, "BarA", ButtonLabel, false);
 		card.VolCheckB = MakePart((Transform)card.VolApply, "BarB", ButtonLabel, false);
 		return root;
@@ -3535,6 +3561,126 @@ internal static class PlayerCardUi
 		}
 	}
 
+
+	// 卡片底板：底色在常态表面 / 悬停表面之间走过渡通道，目标只变一次就只开一次通道。
+	private static void TintCardBg(Card card)
+	{
+		if (card == null || (Object)card.Bg == (Object)null)
+		{
+			return;
+		}
+		Image img = ((Component)card.Bg).GetComponent<Image>();
+		if ((Object)img == (Object)null)
+		{
+			return;
+		}
+		// 只校正圆角与类型，不回写颜色：底色归过渡通道管，这里再写一遍会和通道互相打架。
+		Sprite round = RoundSprite(RoundRadius.Lg);
+		if ((Object)img.sprite != (Object)round)
+		{
+			img.sprite = round;
+		}
+		if (img.type != UnityEngine.UI.Image.Type.Sliced)
+		{
+			img.type = UnityEngine.UI.Image.Type.Sliced;
+		}
+		bool hover = (Object)card.Slot != (Object)null && RectContains(card.Slot, MousePosition());
+		Color want = (hover ? CardHoverBg : CardBg);
+		if (card.BgState == null)
+		{
+			card.BgState = UiMotion.Attach((Graphic)img);
+			((Graphic)img).color = want;
+			card.BgWant = want;
+			return;
+		}
+		if (card.BgWant != want)
+		{
+			card.BgWant = want;
+			card.BgState.SetColor(want, UiMotion.HoverDuration, MotionCurve.Standard);
+		}
+	}
+
+	// 摘掉这张卡的全部外观过渡器：切回 Vanilla 后通道不能再往 Graphic 上写主题色。
+	private static void ClearCardTransitions(Card card)
+	{
+		if (card == null)
+		{
+			return;
+		}
+		if (card.BgState != null)
+		{
+			card.BgState.Finish();
+			card.BgState = null;
+		}
+		if (card.FillState != null)
+		{
+			card.FillState.Finish();
+			card.FillState = null;
+		}
+		if (card.MuteState != null)
+		{
+			card.MuteState.Finish();
+			card.MuteState = null;
+		}
+	}
+
+	// 记住原版滑条子图在被我改色改圆角之前的模样，切回 Vanilla 时逐项写回去。
+	private static void RememberSliderImage(Card c, Image img)
+	{
+		if (c == null || (Object)img == (Object)null)
+		{
+			return;
+		}
+		if (c.SliderImgs == null)
+		{
+			c.SliderImgs = new List<Image>(4);
+			c.SliderColors = new List<Color>(4);
+			c.SliderSprites = new List<Sprite>(4);
+			c.SliderTypes = new List<Image.Type>(4);
+		}
+		if (c.SliderImgs.Contains(img))
+		{
+			return;
+		}
+		c.SliderImgs.Add(img);
+		c.SliderColors.Add(((Graphic)img).color);
+		c.SliderSprites.Add(img.sprite);
+		c.SliderTypes.Add(img.type);
+	}
+
+	// Vanilla 还原：把滑条三件套的 sprite / type / color 按快照写回去。
+	private static void RestoreSliderImages(Card card)
+	{
+		if (card == null || card.SliderImgs == null)
+		{
+			return;
+		}
+		for (int i = 0; i < card.SliderImgs.Count; i++)
+		{
+			Image img = card.SliderImgs[i];
+			if ((Object)img == (Object)null)
+			{
+				continue;
+			}
+			if (i < card.SliderSprites.Count && (Object)img.sprite != (Object)card.SliderSprites[i])
+			{
+				img.sprite = card.SliderSprites[i];
+			}
+			if (i < card.SliderTypes.Count && img.type != card.SliderTypes[i])
+			{
+				img.type = card.SliderTypes[i];
+			}
+			if (i < card.SliderColors.Count)
+			{
+				((Graphic)img).color = card.SliderColors[i];
+			}
+		}
+		card.SliderImgs = null;
+		card.SliderColors = null;
+		card.SliderSprites = null;
+		card.SliderTypes = null;
+	}
+
 	private static void EnsureCardLine(Card c)
 	{
 		//IL_0009: Unknown result type (might be due to invalid IL or missing references)
@@ -3547,15 +3693,26 @@ internal static class PlayerCardUi
 		//IL_004b: Expected Obj, but got Unknown
 		//IL_004b: Unknown result type (might be due to invalid IL or missing references)
 		//IL_005e: Unknown result type (might be due to invalid IL or missing references)
-		if (c != null && !((Object)c.Line != (Object)null) && !((Object)c.Slot == (Object)null))
+		if (c == null || (Object)c.Slot == (Object)null)
+		{
+			return;
+		}
+
+		if ((Object)c.Line == (Object)null)
 		{
 			GameObject val = new GameObject("LethalMenuUICardLine");
 			val.transform.SetParent((Transform)c.Slot, false);
 			RectTransform line = val.AddComponent<RectTransform>();
 			Image val2 = val.AddComponent<Image>();
 			((Graphic)val2).raycastTarget = false;
-			ApplyRound(val2, CardLine);
 			c.Line = line;
+		}
+
+		// 0.0.2：分隔线颜色每拍跟随主题（旧版只在创建时写一次，热切主题后停在旧色）。
+		Image lineImg = ((Component)c.Line).GetComponent<Image>();
+		if ((Object)lineImg != (Object)null)
+		{
+			ApplyRound(lineImg, CardLine, RoundRadius.Xs);
 		}
 	}
 
@@ -3586,7 +3743,13 @@ internal static class PlayerCardUi
 				val2 = val3.AddComponent<RectTransform>();
 				Image val4 = val3.AddComponent<Image>();
 				((Graphic)val4).raycastTarget = false;
-				ApplyRound(val4, AvatarRing);
+				card.Ring = val2;
+			}
+			// 环色跟随主题每拍刷新（Classic 主题橙 / Minimal 透明）。
+			Image ringImg = ((Component)val2).GetComponent<Image>();
+			if ((Object)ringImg != (Object)null)
+			{
+				ApplyRound(ringImg, AvatarRing, RoundRadius.Sm);
 			}
 			((Transform)val2).SetSiblingIndex(((Transform)frame).GetSiblingIndex());
 			card.Ring = val2;
@@ -3618,7 +3781,8 @@ internal static class PlayerCardUi
 			// 底板固定这一支半透明黑：不再读组件自身的颜色。
 			// 读原值的老写法在"原版白底还没被我们改过"的头一次会原样保留白色，
 			// 方形遮罩一上去就是一块白方块，比圆角还难看。
-			Color padColor = new Color(0f, 0f, 0f, 0.55f);
+			// 遮罩底色改吃主题的"底块遮罩"令牌：Classic 暖炭、Minimal 纯黑，且始终不透明。
+			Color padColor = ThemeUi.Tokens.PlateMask;
 			SetSquare(component, padColor);
 			Outline val = ((Component)frame).GetComponent<Outline>();
 			if ((Object)val == (Object)null)
@@ -3686,7 +3850,7 @@ internal static class PlayerCardUi
 			val3 = val4.AddComponent<RectTransform>();
 			Image val5 = val4.AddComponent<Image>();
 			((Graphic)val5).raycastTarget = false;
-			ApplyRound(val5, SliderTrack);
+			ApplyRound(val5, SliderTrack, RoundRadius.Xs);
 			((Transform)val3).SetAsFirstSibling();
 		}
 		val3.anchorMin = new Vector2(0f, 0.5f);
@@ -3708,7 +3872,8 @@ internal static class PlayerCardUi
 				{
 					// 原版底槽整条抹成透明：暗卡片上再压一块更深的长方形，只显得脏。
 					// 只改颜色不改 raycastTarget，点滑条任何位置都还能直接跳到该位置。
-					ApplyRound(val6, SliderBlank);
+					RememberSliderImage(c, val6);
+					ApplyRound(val6, SliderBlank, RoundRadius.Xs);
 					num++;
 				}
 				else if (name.IndexOf("Fill", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -3716,14 +3881,16 @@ internal static class PlayerCardUi
 					// Fill 如果是 Image.Type.Filled（靠 fillAmount 表示进度），
 					// 被我们改成 Sliced 之后 fillAmount 就彻底失效 —— 填充永远满格，
 					// 看起来就是"滑条拖了没反应"。这里必须保留它原来的 Filled 类型。
-					ApplyRound(val6, SliderFill, keepType: true);
+					RememberSliderImage(c, val6);
+					ApplyRound(val6, SliderFill, RoundRadius.Xs, keepType: true);
 					c.FillImg = val6;
 					num++;
 				}
 				else if (name.IndexOf("Handle", StringComparison.OrdinalIgnoreCase) >= 0)
 				{
-					// 拖柄用主题橙：原版白色小方块在暗底上太生硬，而且看不出这是"能拖的"。
-					ApplyRound(val6, new Color(0.90f, 0.88f, 0.84f, 0.95f), keepType: true);
+					// 拖柄跟进主题前景色：原版白色小方块在暗底上太生硬，也看不出"能拖"。
+					RememberSliderImage(c, val6);
+					ApplyRound(val6, ThemeUi.Tokens.OnSurface, RoundRadius.Xs, keepType: true);
 					num++;
 				}
 			}
@@ -3803,7 +3970,7 @@ internal static class PlayerCardUi
 				val2.pivot = new Vector2(0.5f, 0.5f);
 				Image val7 = val3.AddComponent<Image>();
 				// 方形遮罩：不加圆角，头像按直角裁出来（用户明确"圆角不要"）。
-				SetSquare(val7, new Color(0f, 0f, 0f, 0.55f));
+				SetSquare(val7, ThemeUi.Tokens.PlateMask);
 				((Graphic)val7).raycastTarget = false;
 				val3.AddComponent<Mask>().showMaskGraphic = true;
 			}
@@ -3917,16 +4084,11 @@ internal static class PlayerCardUi
 				val4.anchorMin = anchorMin;
 				val4.pivot = new Vector2(0.5f, 0.5f);
 				Image val7 = val3.AddComponent<Image>();
-				((Graphic)val7).color = BtnBlue;
-				val7.sprite = RoundSprite();
-				val7.type = UnityEngine.UI.Image.Type.Sliced;
+				ApplyRound(val7, BtnIdle, RoundRadius.Sm);
 				Button val8 = val3.AddComponent<Button>();
 				((Selectable)val8).targetGraphic = (Graphic)val7;
-				ColorBlock colors = ((Selectable)val8).colors;
-				colors.normalColor = Color.white;
-				colors.highlightedColor = new Color(1.15f, 1.15f, 1.15f, 1f);
-				colors.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
-				((Selectable)val8).colors = colors;
+				// 状态色只用中性乘子 + 令牌透明度，不再手写 1.15 / 0.8 这类亮度。
+				TintButton(val8, Color.white, Color.white, PressedInk);
 				card.Mute = val4;
 				card.MuteImg = val7;
 			}
@@ -4053,6 +4215,9 @@ internal static class PlayerCardUi
 		{
 			return;
 		}
+		// 先摘过渡器与写回滑条快照，避免通道在我们还原后再刷一遍主题色。
+		ClearCardTransitions(card);
+		RestoreSliderImages(card);
 		RectTransform slider = card.Slider;
 		if ((Object)slider != (Object)null)
 		{
@@ -4215,7 +4380,8 @@ internal static class PlayerCardUi
 			{
 				// 底板已经整块抹掉了，红字直接压在场景上，描边得加厚一点才不糊。
 				label.outlineWidth = 0.18f;
-				label.outlineColor = new Color32((byte)0, (byte)0, (byte)0, (byte)200);
+				// 描边同样走令牌：用最深的表面色加深到高不透明，暗底上字才立得住。
+				label.outlineColor = (Color32)ThemeUi.WithAlpha(ThemeUi.Tokens.SurfaceDim, 0.78f);
 			}
 			catch
 			{
@@ -4225,25 +4391,22 @@ internal static class PlayerCardUi
 
 	private static void PaintButton(RectTransform btn, TMP_Text label, Color color)
 	{
-		//IL_0001: Unknown result type (might be due to invalid IL or missing references)
-		//IL_000c: Expected Obj, but got Unknown
-		//IL_002b: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0036: Expected Obj, but got Unknown
-		//IL_0016: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0021: Expected Obj, but got Unknown
-		//IL_0039: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0024: Unknown result type (might be due to invalid IL or missing references)
+		if ((Object)btn == (Object)null && (Object)label == (Object)null)
+		{
+			return;
+		}
 		if ((Object)btn != (Object)null)
 		{
 			Image component = ((Component)btn).GetComponent<Image>();
 			if ((Object)component != (Object)null)
 			{
-				ApplyRound(component, color);
+				ApplyRound(component, color, RoundRadius.Sm);
 			}
 		}
 		if ((Object)label != (Object)null)
 		{
-			((Graphic)label).color = Color.white;
+			// 按钮文案吃主题前景色：Classic 暖白、Minimal 裸橙，不再一律纯白。
+			((Graphic)label).color = ButtonLabel;
 			label.fontStyle = (FontStyles)1;
 			label.enableWordWrapping = false;
 			label.enableAutoSizing = true;
@@ -4300,10 +4463,18 @@ internal static class PlayerCardUi
 		bool flag = card.Muted;
 		if ((Object)card.MuteImg != (Object)null)
 		{
+			// 静音键底色在"中性底 / 危险底"之间平滑切换，不再一帧硬切。
 			Color val = (flag ? BtnRed : BtnIdle);
-			if (((Graphic)card.MuteImg).color != val)
+			if (card.MuteState == null)
 			{
+				card.MuteState = UiMotion.Attach((Graphic)card.MuteImg);
 				((Graphic)card.MuteImg).color = val;
+				card.MuteWant = val;
+			}
+			else if (card.MuteWant != val)
+			{
+				card.MuteWant = val;
+				card.MuteState.SetColor(val, UiMotion.HoverDuration, MotionCurve.Standard);
 			}
 		}
 		if ((Object)card.MuteLabel != (Object)null)
@@ -4324,7 +4495,19 @@ internal static class PlayerCardUi
 		if ((Object)card.FillImg != (Object)null)
 		{
 			// 静音时填充条转暗红：不靠猜"到底静没静"，眼睛直接看出来。
-			ApplyRound(card.FillImg, flag ? SliderFillMute : SliderFill, keepType: true);
+			// 颜色走过渡通道，圆角与类型在 DressSlider 里已经定好，不再每帧重设。
+			Color wantFill = (flag ? SliderFillMute : SliderFill);
+			if (card.FillState == null)
+			{
+				card.FillState = UiMotion.Attach((Graphic)card.FillImg);
+				((Graphic)card.FillImg).color = wantFill;
+				card.FillWant = wantFill;
+			}
+			else if (card.FillWant != wantFill)
+			{
+				card.FillWant = wantFill;
+				card.FillState.SetColor(wantFill, UiMotion.HoverDuration, MotionCurve.StandardDecelerate);
+			}
 		}
 	}
 
@@ -4347,7 +4530,7 @@ internal static class PlayerCardUi
 				val = val3.AddComponent<RectTransform>();
 				Image val4 = val3.AddComponent<Image>();
 				((Graphic)val4).raycastTarget = false;
-				ApplyRound(val4, ThemeUi.Accent);
+				ApplyRound(val4, ThemeUi.Accent, RoundRadius.Xs);
 				((Transform)val).SetAsFirstSibling();
 			}
 			card.SelfMark = val;
@@ -4451,7 +4634,7 @@ internal static class PlayerCardUi
 		if ((Object)val5 != (Object)null)
 		{
 			SetPos(val5, 104f, -72f, 190f, 48f);
-			PaintDialogButton(val5, new Color(0.28f, 0.28f, 0.28f, 1f));
+			PaintDialogButton(val5, ThemeUi.Tokens.PlateIdle);
 		}
 		string text;
 		if ((Object)val3 != (Object)null)
@@ -4472,25 +4655,17 @@ internal static class PlayerCardUi
 
 	private static void PaintDialogButton(RectTransform btn, Color color)
 	{
-		//IL_0001: Unknown result type (might be due to invalid IL or missing references)
-		//IL_000c: Expected Obj, but got Unknown
-		//IL_0016: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0021: Expected Obj, but got Unknown
-		//IL_0033: Unknown result type (might be due to invalid IL or missing references)
-		//IL_003e: Expected Obj, but got Unknown
-		//IL_0024: Unknown result type (might be due to invalid IL or missing references)
-		//IL_0041: Unknown result type (might be due to invalid IL or missing references)
 		if (!((Object)btn == (Object)null))
 		{
 			Image component = ((Component)btn).GetComponent<Image>();
 			if ((Object)component != (Object)null)
 			{
-				ApplyRound(component, color);
+				ApplyRound(component, color, RoundRadius.Md);
 			}
 			TMP_Text componentInChildren = ((Component)btn).GetComponentInChildren<TMP_Text>(true);
 			if ((Object)componentInChildren != (Object)null)
 			{
-				((Graphic)componentInChildren).color = Color.white;
+				((Graphic)componentInChildren).color = ButtonLabel;
 				componentInChildren.enableAutoSizing = true;
 				componentInChildren.fontSizeMin = 12f;
 				componentInChildren.fontSizeMax = 20f;
@@ -4582,7 +4757,7 @@ internal static class PlayerCardUi
 		((TMP_Text)val4).fontSizeMin = 8f;
 		((TMP_Text)val4).fontSizeMax = 15f;
 		((TMP_Text)val4).alignment = (TextAlignmentOptions)514;
-		((Graphic)val4).color = Color.white;
+		((Graphic)val4).color = ButtonLabel;
 		((Graphic)val4).raycastTarget = false;
 		return (TMP_Text)val4;
 	}
@@ -4961,32 +5136,7 @@ internal static class PlayerCardUi
 		//IL_0360: Unknown result type (might be due to invalid IL or missing references)
 		//IL_037b: Unknown result type (might be due to invalid IL or missing references)
 		//IL_0380: Unknown result type (might be due to invalid IL or missing references)
-		BtnGreen = new Color(0.16f, 0.30f, 0.17f, 1f);
-		BtnBlue = new Color(0.14f, 0.19f, 0.26f, 1f);
-		BtnRed = new Color(0.34f, 0.11f, 0.10f, 1f);
-		// 卡片底色放透：0.78 的时候几张卡连成一片黑块，看着像贴纸糊在场景上。
-		// 降到 0.46 能透出背后的场景，边线相应提亮一点，靠轮廓而不是靠色块把卡片框出来。
-		CardBg = new Color(0.030f, 0.028f, 0.026f, 0f);
-		CardLine = new Color(0.95f, 0.90f, 0.82f, 0f);
-		BarColor = new Color(0.88f, 0.82f, 0.74f, 0.42f);
-		BarHotColor = new Color(1f, 0.68f, 0.36f, 0.90f);
-		BarTrackColor = new Color(0f, 0f, 0f, 0.5f);
-		HeadLineColor = new Color(1f, 0.62f, 0.34f, 0.10f);
-		AvatarRing = new Color(1f, 0.58f, 0.28f, 0f);
-		BtnIdle = new Color(0.14f, 0.135f, 0.13f, 1f);
-		// 滑条：原版那条深色底槽在暗卡片上就是一块补丁，直接抹掉（SliderBlank 全透明），
-		// 只留我们自己那条极淡的细轨（SliderTrack）标出可拖范围，进度靠橙色 Fill 表达。
-		SliderTrack = new Color(1f, 1f, 1f, 0.07f);
-		SliderBlank = new Color(1f, 1f, 1f, 0f);
-		// 百分比输入框与图标：白底压得很淡，只在"要你去点它"的那一瞬间才亮起来。
-		FieldBg = new Color(1f, 1f, 1f, 0.06f);
-		FieldBgEdit = new Color(1f, 1f, 1f, 0.16f);
-		MicInk = new Color(1f, 1f, 1f, 0.60f);
-		SliderFill = new Color(0.86f, 0.83f, 0.78f, 0.92f);
-		SliderFillMute = new Color(0.45f, 0.17f, 0.15f, 0.92f);
-		ButtonLabel = new Color(1f, 0.95f, 0.90f, 1f);
-		// 251/255, 72/255, 52/255 —— 死亡名牌红，不饱和化、不调明度，原样照抄。
-		NameRed = new Color(0.984f, 0.282f, 0.204f, 1f);
+		// 配色字段已在声明处改为按 ThemeUi 令牌取值的属性，这里只保留容器初始化。
 		_cards = new Dictionary<int, Card>();
 		_live = new List<Card>();
 		_slots = new List<RectTransform>();

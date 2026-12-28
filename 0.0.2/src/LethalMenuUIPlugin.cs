@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using BepInEx;
@@ -14,7 +14,7 @@ namespace LethalMenuUI
     public class LethalMenuUIPlugin : BaseUnityPlugin
     {
         public const string Guid = "LethalMenuUI";
-        public const string Version = "0.0.1";
+        public const string Version = "0.0.2";
 
         internal static ManualLogSource L;
         internal static ConfigEntry<bool> CfgDumpUi;
@@ -132,9 +132,9 @@ namespace LethalMenuUI
 
             CfgTheme = Config.Bind("Theme", "Current", "Classic",
                 new ConfigDescription(
-                    "界面主题，改完立即生效（不用重启）。三套主题共用同一套外观槽位（底色块 / 边框 / 文字 / 选中指示 / 面板 / 滚动条）："
+                    "界面主题，改完立即生效（不用重启）。三套主题共用同一套设计令牌（配色 / 圆角 / 边线亮度 / 文字层级）："
                     + "Vanilla = 原版不改变，本模组不写任何外观，配色与底板全部保持游戏原版；"
-                    + "Classic = 深红底色块 + 橙色细边框 + 橙色文字（原有风格，默认）；"
+                    + "Classic = 统一暖炭黑面板 + 余烬橙细边 + 圆角 + 高亮橙字（默认，覆盖主菜单/ESC/设置页/提示与确认弹窗/船员卡片/载入提示）；"
                     + "Minimal = 纯黑底、裸橙红大字、无底色块、无边框，选中项文字下方一条同色粗横线。"
                     + "主题只决定外观，布局类开关（按钮位置、横排、卡片化等）仍各自独立生效。",
                     new AcceptableValueList<string>("Vanilla", "Classic", "Minimal")));

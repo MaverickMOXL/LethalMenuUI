@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -208,17 +208,18 @@ namespace LethalMenuUI
             Add("Theme", "Current",
                 "当前主题", "Current theme",
                 "界面主题，改完立即生效（不用重启）。原版 = 一律不改变原版外观，本模组不写任何颜色、底板、边框、"
-                + "字色与选中高亮（布局类改造仍由各自的开关决定）；经典 = 深红底色块 + 橙色细边框 + 橙色文字；"
+                + "字色与选中高亮（布局类改造仍由各自的开关决定）；经典 = 统一暖炭黑面板 + 余烬橙细边 + 圆角 + 高亮橙字；"
                 + "极简 = 纯黑底、裸橙红大字、无底色块、无边框，选中项文字下方一条同色粗横线。"
-                + "三套主题共用同一套外观槽位，同时作用于主菜单五个按钮、设置页顶部四个分类标签、"
-                + "设置页底部按钮、ESC 面板与离开确认弹窗。",
+                + "三套主题共用同一套设计令牌（配色 / 圆角 / 边线亮度 / 文字层级），同时作用于主菜单按钮与克隆按钮、"
+                + "设置页分类标签与底部按钮、ESC 面板与船员卡片、提示弹窗、离开确认弹窗、载入提示与按键指引。",
                 "UI theme, takes effect immediately (no restart). Vanilla = nothing is restyled: this mod writes no colour, "
                 + "plate, border, text colour or selection highlight at all (layout options still work on their own); "
-                + "Classic = dark red button plates with a thin orange border and orange text; Minimal = pure black background, "
-                + "bare orange red large text, no plates and no border, with a thick same colour underline under the selected "
-                + "item. All three themes share the same set of appearance slots and apply to the five main menu buttons, the "
-                + "four tab labels at the top of the settings page, the settings page bottom buttons, the ESC panel and the "
-                + "leave confirm dialog.");
+                + "Classic = unified warm charcoal panels with a thin ember-orange border, rounded corners and bright orange "
+                + "text; Minimal = pure black background, bare orange red large text, no plates and no border, with a thick "
+                + "same colour underline under the selected item. All three themes share one set of design tokens (palette, "
+                + "corner radius, border brightness, text hierarchy) and apply to the main menu buttons and cloned buttons, the "
+                + "settings tabs and bottom bar, the ESC panel and crew cards, the notice popup, the leave confirm dialog, the "
+                + "loading hint and the control tips.");
             Values("Theme", "Current",
                 new[] { "原版", "经典", "极简" },
                 new[] { "Vanilla", "Classic", "Minimal" });

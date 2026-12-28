@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using TMPro;
@@ -81,12 +81,12 @@ namespace LethalMenuUI
 
         private const string PanelObjectName = "SettingsPanel";
 
-        private static readonly Color IdleTabColor = new Color(0.72f, 0.70f, 0.65f, 1f);
+        // 折叠组标题：统一用主题高亮橙（与标签、按钮字同一根色），不再单独留一套米白。
+        private static Color IdleTabColor { get { return ThemeUi.AccentText; } }
 
-        // 顶部标签改成“裸文字”画风：与底部按钮同款橙色文字，无底块、无描边、无圆角。
-        // 选中态亮橙加粗，未选中态同色但 alpha 降到 0.5，一眼能分出当前页。
-        private static readonly Color TabActiveTextColor = new Color(254f / 255f, 101f / 255f, 22f / 255f, 1f);
-        private static readonly Color TabIdleTextColor = new Color(254f / 255f, 101f / 255f, 22f / 255f, 0.5f);
+        // 顶部标签文字色：两套主题统一走 ThemeUi（选中满亮 AccentText / 未选中 AccentIdle）。
+        private static Color TabActiveTextColor { get { return ThemeUi.Tokens.OnSurface; } }
+        private static Color TabIdleTextColor { get { return ThemeUi.Tokens.PrimaryIdle; } }
 
         /// <summary>
         /// Vanilla 主题下自建文字的颜色。本模组自建的标签 / 按钮文字在原版里没有对应物，
@@ -107,18 +107,23 @@ namespace LethalMenuUI
 
             return Color.white;
         }
-        private static readonly Color TabTransparentColor = new Color(0f, 0f, 0f, 0f);
+        private static readonly Color TabTransparentColor = ThemeUi.Clear;
 
         // Minimal 的底块：纯黑不透明，用来把原版那层深红块彻底盖掉。
-        private static readonly Color TabMinimalColor = new Color(0f, 0f, 0f, 1f);
+        // 取值直接引用主题层的「不透明遮罩」令牌，Minimal 档就是纯黑 (0,0,0,1)。
+        private static readonly Color TabMinimalColor = ThemeUi.Tokens.PlateMask;
+
+        // Classic 标签底色块：与主菜单/ESC 按钮同一组 ThemeUi 令牌（常态暗色、选中提亮一档）。
+        private static Color TabBlockIdle { get { return ThemeUi.Tokens.PlateIdle; } }
+        private static Color TabBlockActive { get { return ThemeUi.Tokens.PlateHover; } }
 
         // 取不到 Selectable 目标色时的兜底：深红底，保证 Classic 观感不塌。
         // 三个色值统一收在 ThemeUi 里（主菜单 / 设置页 / ESC 面板共用同一组数字），这里只做转引用。
-        internal static readonly Color ClassicFillFallback = ThemeUi.ClassicFillFallback;
+        internal static readonly Color ClassicFillFallback = ThemeUi.Tokens.PlateIdle;
 
         // 底部按钮的 Classic 底色块：常态深红、悬停/选中提亮一档，字始终用主题橙。
-        internal static readonly Color ClassicBlockIdle = ThemeUi.ClassicBlockIdle;
-        internal static readonly Color ClassicBlockHover = ThemeUi.ClassicBlockHover;
+        internal static readonly Color ClassicBlockIdle = ThemeUi.Tokens.PlateIdle;
+        internal static readonly Color ClassicBlockHover = ThemeUi.Tokens.PlateHover;
 
         /// <summary>
         /// 取控件自己的原版配色（ColorTint 目标色），Classic 的深红底色块直接抄原版，
@@ -146,8 +151,14 @@ namespace LethalMenuUI
         /// <summary>
         /// 给自建底图挂/摘 1 像素橙色细边（Unity Outline 四次描边），只在 Classic 用。
         /// 幂等：反复调用只新增一次组件，切到别的主题只把组件 enabled 关掉。
+        /// 边线颜色可选：默认 Accent 满亮；静息态可传入 BorderIdle（与主菜单/ESC 同一套边线亮度规则）。
         /// </summary>
         internal static void SetSkinOutline(Image target, bool on)
+        {
+            SetSkinOutline(target, on, ThemeUi.Accent);
+        }
+
+        internal static void SetSkinOutline(Image target, bool on, Color color)
         {
             if (target == null) return;
 
@@ -164,8 +175,10 @@ namespace LethalMenuUI
             }
 
             if (outline == null) outline = target.gameObject.AddComponent<Outline>();
-            if (outline.effectColor != ThemeUi.Accent) outline.effectColor = ThemeUi.Accent;
-            if (outline.effectDistance != new Vector2(1f, -1f)) outline.effectDistance = new Vector2(1f, -1f);
+            if (outline.effectColor != color) outline.effectColor = color;
+            // 描边粗细统一取主题层的发丝线宽（1px），不再写裸数字。
+            Vector2 hairline = new Vector2(ThemeUi.StrokeWidthHairline, -ThemeUi.StrokeWidthHairline);
+            if (outline.effectDistance != hairline) outline.effectDistance = hairline;
             if (outline.useGraphicAlpha) outline.useGraphicAlpha = false;
             if (!outline.enabled) outline.enabled = true;
         }
@@ -207,7 +220,8 @@ namespace LethalMenuUI
         // 选中页指示：橙色短下划线，宽度贴合该标签文字宽度。
         private static float TabUnderlineHeight { get { return ThemeUi.TabUnderlineHeight; } }
         private static float TabUnderlineY { get { return ThemeUi.TabUnderlineY; } }
-        private const float TabUnderlineMinWidth = 24f;
+        // 最小宽度与文字两侧留白都取主题间距令牌：24 = Space6，4 = Space2，不再有裸数字。
+        private const float TabUnderlineMinWidth = ThemeUi.Space6;
 
         // 底部三按钮等距分布。
         private const float BottomButtonWidth = 240f;
@@ -216,7 +230,7 @@ namespace LethalMenuUI
 
         // 底部按钮区上方的极淡分隔线（低透明度，只做层级暗示）。
         private const float SeparatorGap = 16f;
-        private static readonly Color SeparatorColor = new Color(254f / 255f, 101f / 255f, 22f / 255f, 0.30f);
+        private static Color SeparatorColor { get { return ThemeUi.Tokens.DividerLine; } }
 
         // 行内滑块轨道统一宽度：原版各行滑块宽度不一致，统一后同一页/跨页的滑块长度才对得上。
         // 只改宽度，保留原生左边缘与锚点，不碰 Slider 的取值逻辑与热区中心。
@@ -320,6 +334,48 @@ namespace LethalMenuUI
         // 标签根矩形与选中下划线：下划线宽度按文字实测宽度刷新，raycastTarget 恒为 false。
         private static readonly RectTransform[] TabRtArr = new RectTransform[4];
         private static readonly Image[] TabUnderlineArr = new Image[4];
+
+        // 选中指示条（共享滑条）：四条下划线只在构建期生成、正常运行时全部隐藏，
+        // 屏幕上真正的"当前页"标记由这一根滑条承担 —— 换页时它在四个标签中心之间平滑滑动，
+        // 不再出现"旧横线瞬间消失、新横线瞬间亮起"的跳变。
+        // 宽度、位置两路都插值：标签文字宽度不同，只插位置会让横线在落点处突然伸缩。
+        private static Image _tabSlide;
+        private static RectTransform _tabSlideRt;
+        private static bool _tabSlidePlaced;
+        private static bool _tabSlideAnimating;
+        // 同一帧只推进一次：重活闸门与每帧轻路径可能同帧都来要一帧进度，否��动画会快一倍。
+        private static int _tabSlideFrame = -1;
+        private static float _tabSlideT;
+        private static float _tabSlideFromX;
+        private static float _tabSlideToX;
+        private static float _tabSlideFromW;
+        private static float _tabSlideToW;
+        private static float _tabSlideX;
+        private static float _tabSlideW;
+        private static int _tabSlidePage = -1;
+        // 时长直接取动效层的「页面切换」档，与主菜单/ESC 的换页节奏保持一致。
+        private const float TabSlideDuration = UiMotion.SlideDuration;
+        // 曲线取强调型减速：起步快、收尾稳，符合 miuix 的层级移动手感。
+        private const MotionCurve TabSlideCurve = MotionCurve.EmphasizedDecelerate;
+
+        // 标签文字色 / 底块色的平滑过渡：换页与切主题时不再硬切换，
+        // 颜色沿动效层曲线在几帧内收敛。三组并行数组（起点 / 实时值 / 目标）+ 进度。
+        private static readonly Color[] TabTextFrom = new Color[4];
+        private static readonly Color[] TabTextShown = new Color[4];
+        private static readonly Color[] TabTextGoal = new Color[4];
+        private static readonly Color[] TabTextSeen = new Color[4];
+        private static readonly float[] TabTextProgress = new float[4];
+        private static readonly bool[] TabTextInit = new bool[4];
+        private static readonly Color[] TabBgFrom = new Color[4];
+        private static readonly Color[] TabBgShown = new Color[4];
+        private static readonly Color[] TabBgGoal = new Color[4];
+        private static readonly Color[] TabBgSeen = new Color[4];
+        private static readonly float[] TabBgProgress = new float[4];
+        private static readonly bool[] TabBgInit = new bool[4];
+
+        // 时长走动效层的悬停档：标签换色属于轻量状态变化，比换页滑条更快。
+        private const float TabColorDuration = UiMotion.HoverDuration;
+        private const MotionCurve TabColorCurve = MotionCurve.Standard;
 
         // Vanilla 专用：四个分类标签在"原版不改变"时该用的字色（取自各自的原版模板文字）。
         // 原版没有这四个自建标签，所以只能沿用模板色，不能写主题橙。
@@ -659,9 +715,12 @@ namespace LethalMenuUI
 
             // ==== 脏标记驱动的重活闸门（性能优化）====
             // 折叠自愈与标签重刷都是幂等写：值没变就只是白遍历白比较，热路径上完全不值得每帧跑。
+            // 另外设置面板关着的时候（游戏内、主菜单未打开设置）整段直接跳过：
+            // RefreshTabs 里会读 TMP preferredWidth（触发布局重算），关着也每 2 秒算一遍纯属白烧。
             float heavyNow = Time.unscaledTime;
             int heavyPage = (int)_current;
-            if (_themeDirty || heavyPage != _lastHeavyCurrent || heavyNow >= _nextHeavyRefresh)
+            bool settingsVisible = _root != null && PanelVisible;
+            if (settingsVisible && (_themeDirty || heavyPage != _lastHeavyCurrent || heavyNow >= _nextHeavyRefresh))
             {
                 HeavyRuns++;
 
@@ -683,6 +742,24 @@ namespace LethalMenuUI
                 _themeDirty = false;
                 _lastHeavyCurrent = heavyPage;
                 _nextHeavyRefresh = heavyNow + HeavyRefreshInterval;
+            }
+
+            // 切回原版：把本模组改过的控件颜色与圆角形态一次性还回去，设置页立刻回到 100% 原版外观。
+            // 不依赖设置页是否可见 —— 只要脏了就还原，避免"看不见时切换主题、再打开还是主题色"。
+            if (ThemeUi.Vanilla)
+            {
+                if (_controlColorsDirty)
+                {
+                    RestoreControlOrigColors();
+                }
+            }
+            // 每帧轻量推进（不进重活闸门）：标签文字/底块的颜色过渡，以及控件皮肤的幂等外观刷新。
+            else if (settingsVisible)
+            {
+                // 指示条滑动与标签配色过渡都走每帧轻路径：换页当帧起步，0.26 秒内连续走完。
+                StepTabSlide();
+                AdvanceTabColorMotion();
+                RefreshControlSkins();
             }
 
             // 布局稳定后再做真实屏幕像素测量：名称左对齐闭环校准 + 标签热区探测。
@@ -1735,7 +1812,7 @@ namespace LethalMenuUI
 
                     hiddenNames.Append(t.name);
                     t.OnPreRenderText -= OnTabTextPreRender;
-                    t.color = new Color(t.color.r, t.color.g, t.color.b, 0f);
+                    t.color = ThemeUi.WithAlpha(t.color, 0f);
                     if (t.gameObject.activeSelf)
                     {
                         t.gameObject.SetActive(false);
@@ -2515,7 +2592,7 @@ namespace LethalMenuUI
             rt.sizeDelta = new Vector2(300f, 30f);
 
             var image = header.GetComponent<Image>();
-            image.color = new Color(1f, 1f, 1f, 0f);
+            image.color = ThemeUi.Clear;
 
             var button = header.GetComponent<Button>();
             button.transition = Selectable.Transition.None;
@@ -3346,7 +3423,7 @@ namespace LethalMenuUI
                     continue;
                 }
 
-                t.color = new Color(t.color.r, t.color.g, t.color.b, 0f);
+                t.color = ThemeUi.WithAlpha(t.color, 0f);
                 if (t.gameObject.activeSelf)
                 {
                     t.gameObject.SetActive(false);
@@ -4330,6 +4407,599 @@ namespace LethalMenuUI
             }
         }
 
+        // 控件皮肤的扫描节流：设置页可能挂上百个 Selectable，每帧全量遍历不值得。
+        // 0.4 秒扫一次即可——开关/滑条的即时反馈由原版自身的过渡承担，这里只负责静态外观与圆角。
+        private const float ControlRefreshInterval = 0.4f;
+        private static float _nextControlRefresh;
+
+        // 控件原版颜色备份：主题切回 Vanilla 时要把被我们改过的色值原样还回去，
+        // 否则"设置页 100% 还原原版"就不成立了。键用实例 ID，值再持一份 Graphic 引用来回写。
+        private static readonly System.Collections.Generic.Dictionary<int, Color> _origColors =
+            new System.Collections.Generic.Dictionary<int, Color>(256);
+        private static readonly System.Collections.Generic.Dictionary<int, Graphic> _origGraphics =
+            new System.Collections.Generic.Dictionary<int, Graphic>(256);
+        // 圆角是通过换 sprite + 改 Image.Type 实现的，所以切回原版时这两样也必须一起还回去，
+        // 否则控件会顶着圆角 sprite 冒充原版。
+        private static readonly System.Collections.Generic.Dictionary<int, Sprite> _origSprites =
+            new System.Collections.Generic.Dictionary<int, Sprite>(256);
+        private static readonly System.Collections.Generic.Dictionary<int, Image.Type> _origTypes =
+            new System.Collections.Generic.Dictionary<int, Image.Type>(256);
+        // 标签文字为了压掉模板橙色底，会把 fontSharedMaterial 换成白色实例材质。
+        // 这份字典记住换之前的原材质，切回原版时才能还回去，否则原版橙字会变白字。
+        private static readonly System.Collections.Generic.Dictionary<int, Material> _origTabMats =
+            new System.Collections.Generic.Dictionary<int, Material>(64);
+        private static bool _controlColorsDirty;
+
+        /// <summary>改色前先记一份原色，只记第一次见到的那个值。</summary>
+        private static void RememberColor(Graphic g)
+        {
+            if (g == null)
+            {
+                return;
+            }
+
+            int key = g.GetInstanceID();
+            if (_origColors.ContainsKey(key))
+            {
+                return;
+            }
+
+            _origColors[key] = g.color;
+            _origGraphics[key] = g;
+
+            Image img = g as Image;
+            if (img != null)
+            {
+                _origSprites[key] = img.sprite;
+                _origTypes[key] = img.type;
+            }
+
+            if (_origColors.Count > 16384)
+            {
+                _origColors.Clear();
+                _origGraphics.Clear();
+                _origSprites.Clear();
+                _origTypes.Clear();
+            }
+        }
+
+        /// <summary>一次性把整棵设置页现有颜色与圆角形态记到底：必须在任何主题改色之前调用。</summary>
+        private static void CaptureOriginalColors()
+        {
+            if (_root == null)
+            {
+                return;
+            }
+
+            Graphic[] all = _root.GetComponentsInChildren<Graphic>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                RememberColor(all[i]);
+            }
+        }
+
+        /// <summary>把缓存里的原版颜色全部写回，然后清空缓存（幂等，可重复调用）。</summary>
+        private static void RestoreControlOrigColors()
+        {
+            _controlColorsDirty = false;
+            if (_origColors.Count == 0)
+            {
+                return;
+            }
+
+            foreach (System.Collections.Generic.KeyValuePair<int, Graphic> pair in _origGraphics)
+            {
+                Graphic g = pair.Value;
+                if (g == null)
+                {
+                    continue;
+                }
+
+                g.color = _origColors[pair.Key];
+
+                Image img = g as Image;
+                if (img != null)
+                {
+                    Sprite sp;
+                    if (_origSprites.TryGetValue(pair.Key, out sp))
+                    {
+                        img.sprite = sp;
+                    }
+
+                    Image.Type tp;
+                    if (_origTypes.TryGetValue(pair.Key, out tp))
+                    {
+                        img.type = tp;
+                    }
+                }
+            }
+
+            _origColors.Clear();
+            _origGraphics.Clear();
+            _origSprites.Clear();
+            _origTypes.Clear();
+        }
+
+        /// <summary>
+        /// 设置条目外观统一：开关、滑条、输入框、下拉框的配色与圆角一律从主题层取值。
+        /// 全部通过 Selectable 自带的 targetGraphic / fillRect / handleRect / textComponent 定位，
+        /// 不依赖节点名、不改锚点尺寸、不碰 min/max/value/isOn 等任何数值与交互语义，纯外观幂等写。
+        /// Vanilla 直接返回：原版控件一个像素都不改。
+        /// </summary>
+        private static void RefreshControlSkins()
+        {
+            if (ThemeUi.Vanilla || _root == null)
+            {
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            if (now < _nextControlRefresh)
+            {
+                return;
+            }
+
+            _nextControlRefresh = now + ControlRefreshInterval;
+
+            // 第一次进入主题态：趁原版还没被改过，先把整棵树的原貌（颜色 + sprite + Image.Type）抄一份底。
+            if (!_controlColorsDirty)
+            {
+                CaptureOriginalColors();
+                _controlColorsDirty = true;
+            }
+
+            Toggle[] toggles = _root.GetComponentsInChildren<Toggle>(true);
+            for (int i = 0; i < toggles.Length; i++)
+            {
+                StyleToggle(toggles[i]);
+            }
+
+            Slider[] sliders = _root.GetComponentsInChildren<Slider>(true);
+            for (int i = 0; i < sliders.Length; i++)
+            {
+                StyleSlider(sliders[i]);
+            }
+
+            InputField[] inputs = _root.GetComponentsInChildren<InputField>(true);
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                StyleInputField(inputs[i]);
+            }
+
+            Dropdown[] drops = _root.GetComponentsInChildren<Dropdown>(true);
+            for (int i = 0; i < drops.Length; i++)
+            {
+                StyleDropdown(drops[i]);
+            }
+
+            TMP_InputField[] tmpInputs = _root.GetComponentsInChildren<TMP_InputField>(true);
+            for (int i = 0; i < tmpInputs.Length; i++)
+            {
+                StyleTmpInputField(tmpInputs[i]);
+            }
+
+            TMP_Dropdown[] tmpDrops = _root.GetComponentsInChildren<TMP_Dropdown>(true);
+            for (int i = 0; i < tmpDrops.Length; i++)
+            {
+                StyleTmpDropdown(tmpDrops[i]);
+            }
+
+            // 条目名称/数值/说明文字：统一压到主题的文字层级阶梯上，去掉原版残留的刺眼纯白。
+            StyleRowTexts();
+        }
+
+
+        // 每个文字实例的原版亮度档：只在首次见到时判一次并记住，
+        // 否则写回令牌后亮度已变，下一次再按亮度反推就会来回抖动。
+        private static readonly System.Collections.Generic.Dictionary<int, byte> _textTier =
+            new System.Collections.Generic.Dictionary<int, byte>(256);
+
+        /// <summary>
+        /// 条目文字归并：把设置页正文（行名称、数值、说明、提示）的颜色收进主题文字阶梯。
+        /// 只处理"灰阶"文字；本身带色相的文字（警告/成功/错误）一律保留原义不动。
+        /// 每个实例的档位首次判定后固定，不随写回值来回翻转。Vanilla 不进入本方法。
+        /// </summary>
+        private static void StyleRowTexts()
+        {
+            if (ThemeUi.Vanilla || _root == null)
+            {
+                return;
+            }
+
+            TMP_Text[] tmpTexts = _root.GetComponentsInChildren<TMP_Text>(true);
+            for (int i = 0; i < tmpTexts.Length; i++)
+            {
+                ApplyTextTier(tmpTexts[i], tmpTexts[i] != null ? tmpTexts[i].color : Color.clear);
+            }
+
+            Text[] legacyTexts = _root.GetComponentsInChildren<Text>(true);
+            for (int i = 0; i < legacyTexts.Length; i++)
+            {
+                ApplyTextTier(legacyTexts[i], legacyTexts[i] != null ? legacyTexts[i].color : Color.clear);
+            }
+        }
+
+        /// <summary>单个文字的分档与写回；跳过标签栏与底部按钮自己的文字（它们各有归属）。</summary>
+        private static void ApplyTextTier(Graphic text, Color current)
+        {
+            if (text == null)
+            {
+                return;
+            }
+
+            if (IsTabOwned(text.transform))
+            {
+                return;
+            }
+
+            int key = text.GetInstanceID();
+            byte tier;
+            if (!_textTier.TryGetValue(key, out tier))
+            {
+                tier = ClassifyTextTier(current);
+                _textTier[key] = tier;
+                if (_textTier.Count > 4096)
+                {
+                    // 面板反复重建会不断产生新实例，攒太多就整体重判一次，避免字典无界增长。
+                    _textTier.Clear();
+                    _textTier[key] = tier;
+                }
+            }
+
+            Color want;
+            switch (tier)
+            {
+                case 1:
+                    want = ThemeUi.Tokens.OnSurface;
+                    break;
+                case 2:
+                    want = ThemeUi.Tokens.OnSurfaceSecondary;
+                    break;
+                case 3:
+                    want = ThemeUi.Tokens.DisabledOnSurface;
+                    break;
+                default:
+                    return; // 0 = 带色相/透明，原样保留
+            }
+
+            if (text.color != want && text.color.a > 0.01f)
+            {
+                text.color = want;
+            }
+        }
+
+        /// <summary>
+        /// 按原版亮度分三档：亮 → OnSurface（条目名称），中 → OnSurfaceSecondary（草稿/说明），
+        /// 暗 → DisabledOnSurface（禁用）。色相偏离灰阶的、几乎透明的，返回 0 表示不接管。
+        /// </summary>
+        private static byte ClassifyTextTier(Color c)
+        {
+            float max = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+            float min = Mathf.Min(c.r, Mathf.Min(c.g, c.b));
+            if (max - min > 0.12f)
+            {
+                return 0; // 有色相：错误红、成功绿、强调橙，语义色不能灰化
+            }
+
+            if (c.a <= 0.05f)
+            {
+                return 0;
+            }
+
+            float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            if (lum >= 0.58f)
+            {
+                return 1;
+            }
+
+            if (lum >= 0.26f)
+            {
+                return 2;
+            }
+
+            return 3;
+        }
+
+        /// <summary>父链判断：文字是否属于分类标签或底部按钮（这两处的颜色各有专门逻辑）。</summary>
+        private static bool IsTabOwned(Transform t)
+        {
+            for (int guard = 0; t != null && guard < 12; guard++)
+            {
+                if (t.name != null && t.name.StartsWith(TabNamePrefix, System.StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                if (t.GetComponent<BottomButtonSkin>() != null)
+                {
+                    return true;
+                }
+
+                t = t.parent;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 开关：方块走小档圆角，未选中是浅色输入底，选中是强调底色 + 强调色勾。
+        /// 圆角用显式 Xs 档而不是按短边自动选档：这些控件尺寸由原版布局给，刚重建时 rect 还没算出来，
+        /// 自动选档会在两档之间来回跳，显式档位才是稳定的。
+        /// </summary>
+        private static void StyleToggle(Toggle toggle)
+        {
+            if (toggle == null)
+            {
+                return;
+            }
+
+            Image box = toggle.targetGraphic as Image;
+            if (box != null)
+            {
+                ThemeUi.ApplyRounded(box, RoundRadius.Xs);
+                Color want = toggle.isOn ? ThemeUi.Tokens.Primary : ThemeUi.Tokens.FieldBackground;
+                if (box.color != want)
+                {
+                    box.color = want;
+                }
+
+                // 描边：选中更亮一档；Minimal 无框，交给主题层的 Clear 描边自动收起。
+                SetSkinOutline(box, !ThemeUi.Minimal, toggle.isOn ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
+            }
+
+            Graphic mark = toggle.graphic;
+            if (mark != null)
+            {
+                Color wantMark = ThemeUi.Tokens.OnPrimary;
+                if (mark.color != wantMark)
+                {
+                    mark.color = wantMark;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 滑条：轨道、已填充段、滑块三段各自取主题令牌。
+        /// 只写颜色与圆角，min/max/value、方向、拖动区域尺寸一律保持原版。
+        /// </summary>
+        private static void StyleSlider(Slider slider)
+        {
+            if (slider == null)
+            {
+                return;
+            }
+
+            Image track = slider.targetGraphic as Image;
+            if (track != null)
+            {
+                // 细长横条：AutoRadius 会按短边自动落到最小档，避免九宫格圆角把轨道压变形。
+                ThemeUi.ApplyRounded(track, RoundRadius.Xs);
+                if (track.color != ThemeUi.Tokens.SliderTrack)
+                {
+                    track.color = ThemeUi.Tokens.SliderTrack;
+                }
+            }
+
+            if (slider.fillRect != null)
+            {
+                Image fill = slider.fillRect.GetComponent<Image>();
+                if (fill != null)
+                {
+                    ThemeUi.ApplyRounded(fill, RoundRadius.Xs);
+                    if (fill.color != ThemeUi.Tokens.SliderFill)
+                    {
+                        fill.color = ThemeUi.Tokens.SliderFill;
+                    }
+                }
+            }
+
+            if (slider.handleRect != null)
+            {
+                Image handle = slider.handleRect.GetComponent<Image>();
+                if (handle != null)
+                {
+                    ThemeUi.ApplyRounded(handle, RoundRadius.Xs);
+                    if (handle.color != ThemeUi.Tokens.Primary)
+                    {
+                        handle.color = ThemeUi.Tokens.Primary;
+                    }
+
+                    SetSkinOutline(handle, !ThemeUi.Minimal, ThemeUi.Tokens.OutlineVariant);
+                }
+            }
+        }
+
+        /// <summary>旧版输入框：底色走 FieldBackground，聚焦时切到编辑档更亮的一层。</summary>
+        private static void StyleInputField(InputField input)
+        {
+            if (input == null)
+            {
+                return;
+            }
+
+            Image box = input.targetGraphic as Image;
+            if (box != null)
+            {
+                ThemeUi.ApplyRounded(box, RoundRadius.Sm);
+                Color want = input.isFocused ? ThemeUi.Tokens.FieldBackgroundEdit : ThemeUi.Tokens.FieldBackground;
+                if (box.color != want)
+                {
+                    box.color = want;
+                }
+
+                SetSkinOutline(box, !ThemeUi.Minimal, input.isFocused ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
+            }
+
+            Graphic text = input.textComponent;
+            if (text != null && text.color != ThemeUi.Tokens.OnSurface)
+            {
+                text.color = ThemeUi.Tokens.OnSurface;
+            }
+
+            Graphic hint = input.placeholder;
+            if (hint != null && hint.color != ThemeUi.Tokens.OnSurfaceSecondary)
+            {
+                hint.color = ThemeUi.Tokens.OnSurfaceSecondary;
+            }
+        }
+
+        /// <summary>展开列表项文字：与正文同一套 OnSurface 阶梯，只改颜色不改字号与对齐。</summary>
+        private static void StyleDropdownItemText(Graphic item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            RememberColor(item);
+            if (item.color != ThemeUi.Tokens.OnSurface)
+            {
+                item.color = ThemeUi.Tokens.OnSurface;
+            }
+        }
+
+        /// <summary>
+        /// 展开列表的模板底板：原版是白底九宫格，铺到暗色面板上会晃眼。
+        /// 只认 Unity Dropdown 模板自带的 Item Background 节点，改成字段底色，其余节点一律不碰。
+        /// </summary>
+        private static void StyleDropdownTemplate(RectTransform template)
+        {
+            if (template == null)
+            {
+                return;
+            }
+
+            Transform itemBg = template.Find("Viewport/Content/Item/Item Background");
+            if (itemBg == null)
+            {
+                return;
+            }
+
+            Image bg = itemBg.GetComponent<Image>();
+            if (bg == null)
+            {
+                return;
+            }
+
+            RememberColor(bg);
+            ThemeUi.ApplyRounded(bg, RoundRadius.Xs);
+            if (bg.color != ThemeUi.Tokens.FieldBackground)
+            {
+                bg.color = ThemeUi.Tokens.FieldBackground;
+            }
+        }
+
+        /// <summary>旧版下拉框：主框与输入框同底色，展开列表项跟随令牌，其余原版模板节点不碰。</summary>
+        private static void StyleDropdown(Dropdown drop)
+        {
+            if (drop == null)
+            {
+                return;
+            }
+
+            Image box = drop.targetGraphic as Image;
+            if (box != null)
+            {
+                ThemeUi.ApplyRounded(box, RoundRadius.Sm);
+                // 展开时主框提亮一档，和输入框聚焦用同一个"编辑中"底色，视觉上属于同一族字段。
+                // 旧版 Dropdown 没暴露展开状态，就用它自己的模板是否激活来判断。
+                bool open = drop.template != null && drop.template.gameObject.activeSelf;
+                Color want = open ? ThemeUi.Tokens.FieldBackgroundEdit : ThemeUi.Tokens.FieldBackground;
+                if (box.color != want)
+                {
+                    box.color = want;
+                }
+
+                SetSkinOutline(box, !ThemeUi.Minimal, open ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
+            }
+
+            Graphic caption = drop.captionText;
+            if (caption != null && caption.color != ThemeUi.Tokens.OnSurface)
+            {
+                caption.color = ThemeUi.Tokens.OnSurface;
+            }
+
+            // 展开列表里每一项的文字也要落在同一阶梯上，否则弹出来是一层原版白字。
+            StyleDropdownItemText(drop.itemText);
+            StyleDropdownTemplate(drop.template);
+        }
+
+        /// <summary>TextMeshPro 输入框：与旧版同一套令牌，文字层是 TMP 也要走 OnSurface 阶梯。</summary>
+        private static void StyleTmpInputField(TMP_InputField input)
+        {
+            if (input == null)
+            {
+                return;
+            }
+
+            Image box = input.targetGraphic as Image;
+            if (box != null)
+            {
+                ThemeUi.ApplyRounded(box, RoundRadius.Sm);
+                Color want = input.isFocused ? ThemeUi.Tokens.FieldBackgroundEdit : ThemeUi.Tokens.FieldBackground;
+                if (box.color != want)
+                {
+                    box.color = want;
+                }
+
+                SetSkinOutline(box, !ThemeUi.Minimal, input.isFocused ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
+            }
+
+            TMP_Text text = input.textComponent;
+            if (text != null && text.color != ThemeUi.Tokens.OnSurface)
+            {
+                text.color = ThemeUi.Tokens.OnSurface;
+            }
+
+            Graphic hint = input.placeholder;
+            if (hint != null)
+            {
+                TMP_Text tmpHint = hint as TMP_Text;
+                if (tmpHint != null)
+                {
+                    if (tmpHint.color != ThemeUi.Tokens.OnSurfaceSecondary)
+                    {
+                        tmpHint.color = ThemeUi.Tokens.OnSurfaceSecondary;
+                    }
+                }
+                else if (hint.color != ThemeUi.Tokens.OnSurfaceSecondary)
+                {
+                    hint.color = ThemeUi.Tokens.OnSurfaceSecondary;
+                }
+            }
+        }
+
+        /// <summary>TextMeshPro 下拉框：主框与标题文字取同一套令牌。</summary>
+        private static void StyleTmpDropdown(TMP_Dropdown drop)
+        {
+            if (drop == null)
+            {
+                return;
+            }
+
+            Image box = drop.targetGraphic as Image;
+            if (box != null)
+            {
+                ThemeUi.ApplyRounded(box, RoundRadius.Sm);
+                Color want = drop.IsExpanded ? ThemeUi.Tokens.FieldBackgroundEdit : ThemeUi.Tokens.FieldBackground;
+                if (box.color != want)
+                {
+                    box.color = want;
+                }
+
+                SetSkinOutline(box, !ThemeUi.Minimal, drop.IsExpanded ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant);
+            }
+
+            TMP_Text caption = drop.captionText;
+            if (caption != null && caption.color != ThemeUi.Tokens.OnSurface)
+            {
+                caption.color = ThemeUi.Tokens.OnSurface;
+            }
+
+            StyleDropdownItemText(drop.itemText);
+            StyleDropdownTemplate(drop.template);
+        }
+
         /// <summary>
         /// 取某个标签自己的 Selectable（原版是 Button），用来读它的 ColorTint 原版色。
         /// 拿不到就返回 null，由 <see cref="NativeFillOf"/> 退回兜底深红。
@@ -4365,21 +5035,35 @@ namespace LethalMenuUI
             // 先按内容区实际宽度把四个标签摆到各自单元格中心（只挪位置，不动尺寸，热区尺寸不变）。
             RefreshTabPlacement();
 
+            // Vanilla：过渡通道整体让路。不清空的话，通道里还留着上一次主题态的实时色，
+            // 下面会把原版色再覆盖回主题色，原版外观就保不住了。
+            if (ThemeUi.Vanilla)
+            {
+                ResetTabColorMotion();
+            }
+
             for (int i = 0; i < TabLabelArr.Length; i++)
             {
                 bool active = i == (int)_current;
                 // 底块按主题分三档：
                 //   Minimal —— 纯黑不透明，把原版那层深红块彻底盖掉，只剩橙红大字 + 粗横线；
-                //   Classic —— 深红底色块（直接抄原版 ColorTint 的选中/常态色）+ 1px 橙色细边；
-                //   Vanilla —— 同样只取原版色，但下面整段改色会整体跳过，外观交回原版。
+                //   Classic —— 主题的表面梯度底色块（选中 PlateHover / 常态 PlateIdle）+ 发丝线描边；
+                //   Vanilla —— 一律不铺自建底色，外观整段交回原版。
                 Color background = ThemeUi.Minimal
                     ? TabMinimalColor
-                    : NativeFillOf(GetTabSelectable(i), active);
+                    : (active ? TabBlockActive : TabBlockIdle);
                 // 文字色统一走 ThemeUi（就是同一根裸橙红 RGB(254,101,22)）：选中满亮，未选中半透明。
                 // Vanilla 例外：写回各自的原版模板色，本模组一个主题色都不加。
                 Color text = ThemeUi.Vanilla
                     ? (TabVanillaColors[i].a > 0.001f ? TabVanillaColors[i] : Color.white)
-                    : (active ? ThemeUi.TabActiveText : ThemeUi.TabIdleText);
+                    : (active ? ThemeUi.Tokens.OnSurface : ThemeUi.Tokens.PrimaryIdle);
+
+                // 目标色交给过渡通道，这里拿回"此刻该显示的颜色"，换页/切主题才不会有硬切。
+                // Vanilla 不进通道：原版色必须原样落地，不能拿插值结果顶上去。
+                if (!ThemeUi.Vanilla)
+                {
+                    text = SetTabGoal(i, TabTextFrom, TabTextShown, TabTextGoal, TabTextSeen, TabTextProgress, TabTextInit, text);
+                }
 
                 if (TabLabelArr[i] != null)
                 {
@@ -4400,11 +5084,23 @@ namespace LethalMenuUI
                 bool classicBlock = !ThemeUi.Vanilla && !ThemeUi.Minimal;
                 Image bg = TabBgArr[i];
                 Color fill = classicBlock ? background : TabTransparentColor;
-                if (bg != null && bg.color != fill)
+                // 底块同一条过渡通道：选中块与常态块之间淡入淡出，不再突跳。Vanilla 同样不进入通道。
+                if (!ThemeUi.Vanilla)
                 {
-                    bg.color = fill;
+                    fill = SetTabGoal(i, TabBgFrom, TabBgShown, TabBgGoal, TabBgSeen, TabBgProgress, TabBgInit, fill);
                 }
-                SetSkinOutline(bg, classicBlock);
+                if (bg != null)
+                {
+                    // 统一圆角：Classic 用全模组同一张圆角九宫格；Minimal / Vanilla 回到直角透明热区。
+                    if (classicBlock) ThemeUi.ApplyRounded(bg, RoundRadius.Md);
+                    else ThemeUi.ApplySquare(bg);
+                    if (bg.color != fill)
+                    {
+                        bg.color = fill;
+                    }
+                }
+                // 边线：选中满亮橙，未选中压到 62% —— 与主菜单/ESC 同一规则。
+                SetSkinOutline(bg, classicBlock, ((active) ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant));
 
                 // 2) 模板自带的全部 Graphic：逐个改成目标底色（已排除自建下划线）。
                 //    Vanilla 整段跳过，模板层原样保留，避免把原版图层改成别的颜色。
@@ -4482,8 +5178,9 @@ namespace LethalMenuUI
         }
 
         /// <summary>
-        /// 选中下划线：只有当前页显示，宽度取该标签文字实测宽度（夹下限），
-        /// 高度/颜色为常量。每帧幂等刷新，字宽变化（换字体/换文案）时会自动跟随。
+        /// 选中指示条：非 Vanilla 下由「一根共享滑条」表达当前页，换页时在四个标签中心之间平滑滑动
+        /// （位置与宽度双通道插值，用动效层的新曲线族）。四条旧下划线仍继续维护尺寸，但一律不上屏。
+        /// Vanilla：滑条与四条下划线全部收起，选中态交回原版自己表达。
         /// </summary>
         private static void RefreshTabUnderline(int index, bool active)
         {
@@ -4506,12 +5203,14 @@ namespace LethalMenuUI
                     underline.gameObject.SetActive(false);
                 }
 
+                HideTabSlide();
                 return;
             }
 
-            if (underline.gameObject.activeSelf != active)
+            // 非 Vanilla：旧的下划线不再上屏，屏幕上那根由共享滑条承担，避免出现两根横线。
+            if (underline.gameObject.activeSelf)
             {
-                underline.gameObject.SetActive(active);
+                underline.gameObject.SetActive(false);
             }
 
             if (!active)
@@ -4519,7 +5218,8 @@ namespace LethalMenuUI
                 return;
             }
 
-            Color lineColor = ThemeUi.TabActiveText;
+            // 选中指示线统一用 Accent 本体（满亮橙），与边框/图标同色；文字才是更亮的 AccentText。
+            Color lineColor = ThemeUi.Accent;
             if (underline.color != lineColor)
             {
                 underline.color = lineColor;
@@ -4538,15 +5238,15 @@ namespace LethalMenuUI
                 if (!float.IsNaN(pref) && !float.IsInfinity(pref) && pref > 1f)
                 {
                     // 略比文字窄一点，视觉上更像「托住文字」而不是一条长横线。
-                    width = Mathf.Max(TabUnderlineMinWidth, pref - 4f);
+                    width = Mathf.Max(TabUnderlineMinWidth, pref - ThemeUi.Space2);
                 }
             }
 
+            // 粗细与纵向位置都跟随主题（Minimal 更粗），逐帧对齐，切主题不必重建标签。
+            float height = TabUnderlineHeight;
             RectTransform rt = underline.rectTransform;
             if (rt != null)
             {
-                // 粗细与纵向位置都跟随主题（Minimal 更粗），所以在这里逐帧对齐，切主题不必重建标签。
-                float height = TabUnderlineHeight;
                 if (Mathf.Abs(rt.sizeDelta.x - width) > 0.3f || Mathf.Abs(rt.sizeDelta.y - height) > 0.01f)
                 {
                     rt.sizeDelta = new Vector2(width, height);
@@ -4556,6 +5256,258 @@ namespace LethalMenuUI
                 if (Mathf.Abs(rt.anchoredPosition.y - y) > 0.3f)
                 {
                     rt.anchoredPosition = new Vector2(rt.anchoredPosition.x, y);
+                }
+            }
+
+            // 共享滑条的落点 = 该标签在标签栏里的水平中心（RefreshTabPlacement 已按内容区宽度均分好）。
+            float targetX = 0f;
+            if (index < TabRtArr.Length && TabRtArr[index] != null)
+            {
+                targetX = TabRtArr[index].anchoredPosition.x;
+            }
+
+            DriveTabSlide(index, targetX, width, height);
+        }
+
+        /// <summary>
+        /// 懒创建共享滑条：挂在标签栏下、四个标签之后（保证压在最上层），只建一次。
+        /// 不设 raycastTarget，绝不参与点击，标签热区尺寸完全不受影响。
+        /// </summary>
+        private static void EnsureTabSlide()
+        {
+            if (_tabSlide != null && _tabSlideRt != null)
+            {
+                return;
+            }
+
+            if (_tabBar == null)
+            {
+                return;
+            }
+
+            var go = new GameObject(TabNamePrefix + "Slide", typeof(RectTransform), typeof(Image));
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.SetParent(_tabBar, false);
+            rt.SetAsLastSibling();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(TabUnderlineMinWidth, TabUnderlineHeight);
+            rt.anchoredPosition = new Vector2(0f, TabUnderlineY);
+
+            Image img = go.GetComponent<Image>();
+            img.sprite = null;
+            img.type = Image.Type.Simple;
+            img.raycastTarget = false;
+            img.color = ThemeUi.Accent;
+            // 细横条同样走分级圆角：短边极小 → 自动落到最小档 Xs，两端自然收圆，不做直角硬边。
+            ThemeUi.ApplyRounded(img, RoundRadius.Xs);
+
+            _tabSlide = img;
+            _tabSlideRt = rt;
+            _tabSlidePlaced = false;
+            _tabSlidePage = -1;
+            go.SetActive(false);
+        }
+
+        /// <summary>Vanilla 用：滑条整体收进隐藏态，同时清空「已就位」标记，切回主题时重新直接落位。</summary>
+        private static void HideTabSlide()
+        {
+            if (_tabSlide != null && _tabSlide.gameObject.activeSelf)
+            {
+                _tabSlide.gameObject.SetActive(false);
+            }
+
+            _tabSlidePlaced = false;
+        }
+
+        /// <summary>
+        /// 驱动共享滑条：换页时从当前实时位置/宽度平滑推到新目标，同页重排只更新终点不打断动画。
+        /// 时间基准用 unscaledDeltaTime，菜单暂停时也照常走完。
+        /// </summary>
+        private static void DriveTabSlide(int page, float targetX, float width, float height)
+        {
+            EnsureTabSlide();
+            if (_tabSlideRt == null || _tabSlide == null)
+            {
+                return;
+            }
+
+            if (_tabSlidePage != page)
+            {
+                _tabSlidePage = page;
+                _tabSlideFromX = _tabSlidePlaced ? _tabSlideX : targetX;
+                _tabSlideFromW = _tabSlidePlaced ? _tabSlideW : width;
+                _tabSlideToX = targetX;
+                _tabSlideToW = width;
+                // 首次上屏不滑动：打开设置页时横线直接就位，不从上一个位置滑进来。
+                _tabSlideT = _tabSlidePlaced ? 0f : 1f;
+                _tabSlideAnimating = _tabSlidePlaced;
+            }
+            else
+            {
+                _tabSlideToX = targetX;
+                _tabSlideToW = width;
+                if (!_tabSlideAnimating)
+                {
+                    _tabSlideX = targetX;
+                    _tabSlideW = width;
+                }
+            }
+
+            StepTabSlide();
+
+            if (!_tabSlide.gameObject.activeSelf)
+            {
+                _tabSlide.gameObject.SetActive(true);
+            }
+
+            // 切主题时横线颜色跟着 ThemeUi 走（Accent 本体），不必重建节点。
+            if (_tabSlide.color != ThemeUi.Accent)
+            {
+                _tabSlide.color = ThemeUi.Accent;
+            }
+
+            _tabSlideRt.sizeDelta = new Vector2(_tabSlideW, height);
+            _tabSlideRt.anchoredPosition = new Vector2(_tabSlideX, TabUnderlineY);
+            _tabSlidePlaced = true;
+        }
+
+        /// <summary>
+        /// 推进共享滑条一帧：位置与宽度同时插值，曲线取动效层的强调型减速，时长取 SlideDuration。
+        /// 每帧由 Tick 的轻路径驱动，换页后不会因为重活闸门没到点而卡在半路。
+        /// </summary>
+        private static void StepTabSlide()
+        {
+            if (!_tabSlideAnimating)
+            {
+                return;
+            }
+
+            if (_tabSlideFrame == Time.frameCount)
+            {
+                return;
+            }
+
+            _tabSlideFrame = Time.frameCount;
+
+            _tabSlideT += Time.unscaledDeltaTime / Mathf.Max(0.01f, TabSlideDuration);
+            float k = _tabSlideT >= 1f ? 1f : UiMotion.CurveValue(TabSlideCurve, Mathf.Clamp01(_tabSlideT));
+            _tabSlideX = Mathf.LerpUnclamped(_tabSlideFromX, _tabSlideToX, k);
+            _tabSlideW = Mathf.LerpUnclamped(_tabSlideFromW, _tabSlideToW, k);
+            if (_tabSlideT >= 1f)
+            {
+                _tabSlideAnimating = false;
+                _tabSlideX = _tabSlideToX;
+                _tabSlideW = _tabSlideToW;
+            }
+
+            if (_tabSlideRt != null)
+            {
+                _tabSlideRt.sizeDelta = new Vector2(_tabSlideW, TabUnderlineHeight);
+                _tabSlideRt.anchoredPosition = new Vector2(_tabSlideX, TabUnderlineY);
+            }
+        }
+
+        /// <summary>
+        /// 颜色过渡通道：登记新目标色，返回"此刻该显示的颜色"。
+        /// 目标第一次出现时从实时值重新起步，动画途中再次改目标也不会回弹。
+        /// </summary>
+        private static Color SetTabGoal(int index, Color[] from, Color[] shown, Color[] goalArr, Color[] seen, float[] progress, bool[] init, Color goal)
+        {
+            if (index < 0 || index >= from.Length)
+            {
+                return goal;
+            }
+
+            if (!init[index])
+            {
+                init[index] = true;
+                from[index] = goal;
+                shown[index] = goal;
+                goalArr[index] = goal;
+                seen[index] = goal;
+                progress[index] = 1f;
+                return goal;
+            }
+
+            if (seen[index] != goal)
+            {
+                seen[index] = goal;
+                goalArr[index] = goal;
+                from[index] = shown[index];
+                progress[index] = 0f;
+            }
+
+            if (progress[index] >= 1f)
+            {
+                shown[index] = goalArr[index];
+            }
+
+            return shown[index];
+        }
+
+        /// <summary>
+        /// 清空标签配色过渡通道：通道回到"未起步"状态，下次非 Vanilla 时从当下颜色重新插值，
+        /// 不会把上一轮主题态的实时色带到原版外观里。
+        /// </summary>
+        private static void ResetTabColorMotion()
+        {
+            for (int i = 0; i < TabTextInit.Length; i++)
+            {
+                TabTextInit[i] = false;
+                TabTextProgress[i] = 1f;
+                TabBgInit[i] = false;
+                TabBgProgress[i] = 1f;
+            }
+        }
+
+        /// <summary>推进单个通道一帧；返回 true 表示本帧有变化需要写回控件。</summary>
+        private static bool StepTabColor(int index, Color[] from, Color[] shown, Color[] goalArr, float[] progress, bool[] init, float dt)
+        {
+            if (!init[index] || progress[index] >= 1f)
+            {
+                return false;
+            }
+
+            progress[index] = Mathf.Min(1f, progress[index] + dt / Mathf.Max(0.01f, TabColorDuration));
+            if (progress[index] >= 1f)
+            {
+                shown[index] = goalArr[index];
+            }
+            else
+            {
+                float k = UiMotion.CurveValue(TabColorCurve, progress[index]);
+                shown[index] = Color.LerpUnclamped(from[index], goalArr[index], k);
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 每帧轻量推进：标签文字色与底块色的过渡都在这里跑。
+        /// 只在设置面板可见时执行，且 Vanilla 一律不插值（原版外观保持模板原色，一帧都不许被改写）。
+        /// </summary>
+        private static void AdvanceTabColorMotion()
+        {
+            if (ThemeUi.Vanilla)
+            {
+                return;
+            }
+
+            float dt = Time.unscaledDeltaTime;
+            for (int i = 0; i < TabLabelArr.Length; i++)
+            {
+                if (StepTabColor(i, TabTextFrom, TabTextShown, TabTextGoal, TabTextProgress, TabTextInit, dt)
+                    && TabLabelArr[i] != null)
+                {
+                    TabLabelArr[i].color = TabTextShown[i];
+                }
+
+                if (StepTabColor(i, TabBgFrom, TabBgShown, TabBgGoal, TabBgProgress, TabBgInit, dt)
+                    && TabBgArr[i] != null)
+                {
+                    TabBgArr[i].color = TabBgShown[i];
                 }
             }
         }
@@ -4688,6 +5640,9 @@ namespace LethalMenuUI
                         continue;
                     }
 
+                    // 同样先记原色，切回原版时这层文字要回到模板原色。
+                    RememberColor(t);
+
                     if (t.color != target)
                     {
                         t.color = target;
@@ -4709,6 +5664,22 @@ namespace LethalMenuUI
             return count;
         }
 
+        /// <summary>把标签文字的共享材质还回模板原本那一份（仅在切回 Vanilla 时用）。</summary>
+        private static void RestoreTabTextMaterial(TMP_Text text)
+        {
+            Material original;
+            if (!_origTabMats.TryGetValue(text.GetInstanceID(), out original) || original == null)
+            {
+                return;
+            }
+
+            if (text.fontSharedMaterial != original)
+            {
+                text.fontSharedMaterial = original;
+                text.SetMaterialDirty();
+            }
+        }
+
         /// <summary>
         /// 单个 TMP 文字层改色。TMP 的最终颜色 = 顶点色 × 材质 _FaceColor，
         /// 模板材质自带橙色底（RGB 约 254,101,22）时只改顶点色仍会显示橙色，
@@ -4722,10 +5693,14 @@ namespace LethalMenuUI
             }
 
             // Vanilla：原版不改变 —— 顶点色、faceColor、实例材质 _FaceColor 一律不动，配色全交原版。
+            // 但本模组之前可能已经把材质换成白色实例，这里要先还回原材质，否则原版橙字会顶成白字。
             if (ThemeUi.Vanilla)
             {
+                RestoreTabTextMaterial(text);
                 return;
             }
+
+            RememberColor(text);
 
             if (text.color != target)
             {
@@ -4752,6 +5727,12 @@ namespace LethalMenuUI
                 Color face = shared.GetColor("_FaceColor");
                 if (face.r < 0.999f || face.g < 0.999f || face.b < 0.999f)
                 {
+                    int matKey = text.GetInstanceID();
+                    if (!_origTabMats.ContainsKey(matKey))
+                    {
+                        _origTabMats[matKey] = shared;
+                    }
+
                     var instance = new Material(shared);
                     instance.name = shared.name + "_LethalMenuUITabText";
                     instance.SetColor("_FaceColor", Color.white);
@@ -4811,6 +5792,9 @@ namespace LethalMenuUI
                 {
                     continue;
                 }
+
+                // 改之前把模板层原色记一份：切回原版时整棵树一起还回去。
+                RememberColor(g);
 
                 if (g.color != target)
                 {
@@ -5146,8 +6130,8 @@ namespace LethalMenuUI
         UnityEngine.EventSystems.IPointerUpHandler
     {
         // 主题参数在本类里做一层薄包装：设置页的同名私有常量本类够不着。
-        private static Color ActiveTextColor { get { return ThemeUi.TabActiveText; } }
-        private static Color TransparentColor { get { return new Color(0f, 0f, 0f, 0f); } }
+        private static Color ActiveTextColor { get { return ThemeUi.Tokens.OnSurface; } }
+        private static Color TransparentColor { get { return ThemeUi.Clear; } }
         private static float UnderlineHeight { get { return ThemeUi.TabUnderlineHeight; } }
         private static float UnderlineY { get { return ThemeUi.TabUnderlineY; } }
         private const float UnderlineMinWidth = 24f;
@@ -5259,6 +6243,12 @@ namespace LethalMenuUI
 
             if (!ThemeUi.Vanilla)
             {
+                // Minimal：没有底块 → 去掉圆角，回到直角透明热区。
+                if (ThemeUi.Minimal && _bg != null)
+                {
+                    ThemeUi.ApplySquare(_bg);
+                }
+
                 // 原版按钮会在初始化/选中后把自身底图重新刷成橙色（返回按钮尤其明显，
                 // 它是面板默认选中项），所以这里每帧幂等地把原版底图压回全透明，
                 // 而不是只靠主题切换那一次。只写有变化的项，常态零分配。
@@ -5305,7 +6295,7 @@ namespace LethalMenuUI
                                 + ", " + c0.b.ToString("F2") + ", " + c0.a.ToString("F2") + ")");
                         }
 
-                        native.color = new Color(native.color.r, native.color.g, native.color.b, 0f);
+                        native.color = ThemeUi.WithAlpha(native.color, 0f);
                     }
                 }
 
@@ -5316,13 +6306,16 @@ namespace LethalMenuUI
                     Color want = ThemeUi.Minimal
                         ? TransparentColor
                         : (_hover ? _activeBg : _idleBg);
-                    if (_bg.color != want)
-                    {
-                        _bg.color = want;
-                    }
+                    // 底色不再一帧硬切：按动效层的悬停时长做帧率无关的指数逼近，悬停/移出都有一小段过渡。
+                    FadeBackground(want);
 
                     // 细边只在 Classic 有；Minimal 是「无边框」定义，必须显式摘掉。
-                    SettingsUi.SetSkinOutline(_bg, !ThemeUi.Minimal);
+                    // Classic 统一圆角九宫格，边线随悬停/选中亮度变化（与主菜单/ESC 同一规则）。
+                    if (!ThemeUi.Minimal)
+                    {
+                        ThemeUi.ApplyRounded(_bg, RoundRadius.Md);
+                    }
+                    SettingsUi.SetSkinOutline(_bg, !ThemeUi.Minimal, ((_hover || IsSelected()) ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant));
                 }
 
                 if (_label != null && _label.color != ActiveTextColor)
@@ -5342,7 +6335,7 @@ namespace LethalMenuUI
             {
                 if (_bg != null && _bg.color != _idleBg)
                 {
-                    _bg.color = _idleBg;
+                    FadeBackground(_idleBg);
                 }
 
                 if (_label != null && _label.color != _idleText)
@@ -5352,16 +6345,59 @@ namespace LethalMenuUI
             }
         }
 
+        /// <summary>
+        /// 底色向目标色收敛：主题态用指数逼近（与帧率无关，整套动效保持同一手感），
+        /// 原版态必须一帧到位，否则原版颜色会被拖出一条不属于原版的过渡。
+        /// </summary>
+        private void FadeBackground(Color want)
+        {
+            if (_bg == null)
+            {
+                return;
+            }
+
+            if (ThemeUi.Vanilla)
+            {
+                if (_bg.color != want)
+                {
+                    _bg.color = want;
+                }
+
+                return;
+            }
+
+            float dt = Time.unscaledDeltaTime;
+            float k = dt <= 0f ? 1f : 1f - Mathf.Exp(-dt / Mathf.Max(0.01f, UiMotion.HoverDuration));
+            Color next = UiMotion.LerpColor(_bg.color, want, k);
+
+            // 指数逼近只会无限接近，差值落到位就直接锁定目标色，避免这里每帧都写一次颜色。
+            if (Mathf.Abs(next.r - want.r) < 0.004f
+                && Mathf.Abs(next.g - want.g) < 0.004f
+                && Mathf.Abs(next.b - want.b) < 0.004f
+                && Mathf.Abs(next.a - want.a) < 0.004f)
+            {
+                next = want;
+            }
+
+            if (next != _bg.color)
+            {
+                _bg.color = next;
+            }
+        }
+
         private void ApplyColors(bool hover)
         {
             _hover = hover;
 
             if (_bg != null)
             {
-                // Minimal 定义是无底块，这里也不能让 hover 把深红块刷出来。
-                _bg.color = ThemeUi.Minimal
-                    ? TransparentColor
-                    : (hover ? _activeBg : _idleBg);
+                // Minimal 定义是无底块，这里也不能让 hover 把主题色块刷出来；目标色交给过渡通道。
+                FadeBackground(ThemeUi.Minimal ? TransparentColor : (hover ? _activeBg : _idleBg));
+                if (!ThemeUi.Minimal)
+                {
+                    // 悬停/移出即时切换边框亮度，与底块同帧生效。
+                    SettingsUi.SetSkinOutline(_bg, true, ((hover) ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant));
+                }
             }
 
             if (_label != null)
@@ -5460,6 +6496,7 @@ namespace LethalMenuUI
                 _bg.color = TransparentColor;
             }
 
+            if (_bg != null) ThemeUi.ApplySquare(_bg);
             SettingsUi.SetSkinOutline(_bg, false);
 
             // 文字层交回原版：自建英文层收起，原版模板文字重新显示（字色/字体/语言全归游戏）。
@@ -5503,7 +6540,7 @@ namespace LethalMenuUI
             _underline.sprite = null;
             _underline.type = Image.Type.Simple;
             _underline.raycastTarget = false;
-            _underline.color = ActiveTextColor;
+            _underline.color = ThemeUi.Accent;
             go.SetActive(false);
         }
 
@@ -5564,7 +6601,7 @@ namespace LethalMenuUI
 
                         if (img.color.a > 0f)
                         {
-                            img.color = new Color(img.color.r, img.color.g, img.color.b, 0f);
+                            img.color = ThemeUi.WithAlpha(img.color, 0f);
                         }
                     }
                 }
@@ -5573,6 +6610,8 @@ namespace LethalMenuUI
                 {
                     _bg.color = TransparentColor;
                 }
+
+                if (_bg != null) ThemeUi.ApplySquare(_bg);
 
                 if (_label != null && _label.color != ActiveTextColor)
                 {
@@ -5614,7 +6653,7 @@ namespace LethalMenuUI
 
                     if (img.color.a > 0f)
                     {
-                        img.color = new Color(img.color.r, img.color.g, img.color.b, 0f);
+                        img.color = ThemeUi.WithAlpha(img.color, 0f);
                     }
                 }
             }
@@ -5633,7 +6672,8 @@ namespace LethalMenuUI
                     _bg.color = want;
                 }
 
-                SettingsUi.SetSkinOutline(_bg, true);
+                ThemeUi.ApplyRounded(_bg, RoundRadius.Md);
+                SettingsUi.SetSkinOutline(_bg, true, ((_hover || IsSelected()) ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant));
             }
 
             if (_label != null && _label.color != ActiveTextColor)
@@ -5670,9 +6710,9 @@ namespace LethalMenuUI
 
             if (!active) return;
 
-            if (_underline.color != ActiveTextColor)
+            if (_underline.color != ThemeUi.Accent)
             {
-                _underline.color = ActiveTextColor;
+                _underline.color = ThemeUi.Accent;
             }
 
             float width = UnderlineMinWidth;
@@ -5681,7 +6721,7 @@ namespace LethalMenuUI
                 float pref = _label.preferredWidth;
                 if (!float.IsNaN(pref) && !float.IsInfinity(pref) && pref > 1f)
                 {
-                    width = Mathf.Max(UnderlineMinWidth, pref - 4f);
+                    width = Mathf.Max(UnderlineMinWidth, pref - ThemeUi.Space2);
                 }
             }
 

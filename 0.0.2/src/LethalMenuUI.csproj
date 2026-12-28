@@ -1,10 +1,10 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>LethalMenuUI</AssemblyName>
     <RootNamespace>LethalMenuUI</RootNamespace>
-    <Version>0.0.1</Version>
+    <Version>0.0.2</Version>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -18,7 +18,7 @@
   <!--
     游戏与 r2modman-plus 的路径。仓库里只放通用推导，避免把作者本机的目录结构带进公开代码：
     统一优先读外部传入的值（命令行 /p:GameManaged=... /p:ProfileRoot=...，或同目录的 Directory.Build.props）。
-    本机开发时在 0.0.1/src/Directory.Build.props 里写死真实路径即可，那个文件不进版本库。
+    本机开发时在本目录的 Directory.Build.props 里写死真实路径即可，那个文件不进版本库。
   -->
   <PropertyGroup>
     <GameManaged Condition="'$(GameManaged)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\Lethal Company\Lethal Company_Data\Managed</GameManaged>

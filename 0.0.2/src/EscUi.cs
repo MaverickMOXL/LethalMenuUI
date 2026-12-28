@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -32,8 +32,9 @@ namespace LethalMenuUI
 
         private static float _nextScan;
         private static float _nextDress;
-        // 上一轮 Dress 写出去的内容指纹，一致就整轮跳过，见 DressKey。
-        private static string _dressKey;
+        // 上一轮 Dress 写出去的内容指纹（值类型，零 GC），一致就整轮跳过，见 DressStamp。
+        private static DressStamp _dressStamp;
+        private static bool _hasDressStamp;
         private static Transform _root;
 
         // 「船员列表常驻显示」用到的 PlayerList 节点缓存，根节点换人时作废重找。
@@ -63,12 +64,18 @@ namespace LethalMenuUI
         private static readonly List<Button> _buttons = new List<Button>();
         private static readonly HashSet<int> _dressed = new HashSet<int>();
 
+        // Minimal 选中横线的尺寸与下沿偏移，全部从间距令牌推导，避免又冒出魔法数字。
+        private const float UnderlineWidth = ThemeUi.Space8 + ThemeUi.Space8 + ThemeUi.Space3;
+        private const float UnderlineOffset = -(ThemeUi.Space5 + ThemeUi.Space1);
+
         // 主题快照：Classic 用这些原值逐项还原，保证切回 Classic 与从未装过模组时一致。
         private sealed class Snap
         {
             public Image Bg;
             public Color BgColor;
             public bool BgEnabled;
+            public Sprite BgSprite;
+            public Image.Type BgType;
             public Outline Stroke;
             public Color StrokeColor;
             public bool StrokeEnabled;
@@ -91,6 +98,11 @@ namespace LethalMenuUI
         private static readonly Dictionary<Button, Snap> _snaps = new Dictionary<Button, Snap>();
         private static readonly Dictionary<Button, Image> _underlines = new Dictionary<Button, Image>();
 
+        // 主按钮底块的悬停过渡：悬停换行时颜色不再一帧跳到位，而是从当前值插值过去。
+        // 只挂在本模块自己写色的按钮上，Vanilla 还原前先收口并摘表。
+        private static readonly Dictionary<Button, StateTransition> _btnStates =
+            new Dictionary<Button, StateTransition>();
+
         // Classic 的橙边是本模组自己挂上去的 Outline；原版按钮本来没有，切回 Vanilla 必须连组件一起删，
         // 只把 effectColor 设透明会留下一个空 Outline，别的模组抓到它就会以为这里有描边。
         private static readonly HashSet<Button> _addedStroke = new HashSet<Button>();
@@ -107,6 +119,16 @@ namespace LethalMenuUI
         private static string _appliedTheme;
         private static bool _backdropLogged;
 
+        // 背景块的原始贴图与绘制模式也要快照：0.0.2 起 ESC 面板底板走分级圆角，
+        // 切回 Vanilla 只还颜色是不够的，原版九宫格的 sprite/type 必须一起还回去。
+        private static readonly Dictionary<Image, Sprite> _bgSprite = new Dictionary<Image, Sprite>();
+        private static readonly Dictionary<Image, Image.Type> _bgType = new Dictionary<Image, Image.Type>();
+
+        // 面板淡入：ESC 展开的那一帧把底板颜色压到 alpha=0，再用 UiMotion 的强调减速曲线平滑升到目标色。
+        // 一个 Graphic 配一个状态过渡器；通道跑完 UiMotion 自己摘表，这里只留引用。
+        private static readonly Dictionary<Image, StateTransition> _bgStates = new Dictionary<Image, StateTransition>();
+        private static bool _escOpen;
+
         // 船员列表（PlayerList）子树：玩家进出会动态增删节点，所以按实例缓存一次子图，
         // 每个节点首次见到时记录原色（Key 用 Image 引用），之后每周期按主题写目标色或还原原色。
         private const int PlKindKeep = 0;
@@ -114,6 +136,10 @@ namespace LethalMenuUI
         private const int PlKindSlotName = 2;
         private const int PlKindAccentIcon = 3;
         private const int PlKindSliderTrack = 4;
+
+        // 列表里的分隔线（原版部分层级会挂一条极细的 Line / Divider 贴图）：只换成分隔令牌色，
+        // 找不到这类节点就当它不存在，绝不为了「看起来有分隔」新建节点。
+        private const int PlKindDivider = 5;
 
         private static Transform _playerList;
         private static int _playerListChildren = -1;
@@ -123,37 +149,17 @@ namespace LethalMenuUI
         private static readonly Dictionary<Image, int> _plKind = new Dictionary<Image, int>();
         private static string _plAppliedTheme;
 
-        /// <summary>
-        /// Minimal 下 ESC 全屏底板的目标色：半透明黑。
-        /// alpha 必须显著小于 1，否则会盖住游戏画面（原版 ESC 是半透明遮罩，能实时看到身后场景）。
-        /// </summary>
-        private static readonly Color BackdropMinimalColor = new Color(0f, 0f, 0f, 0.82f);
+        // 列表子图的原始贴图/绘制模式快照：名条底板走分级圆角，还原主题时要连贴图一起还。
+        private static readonly Dictionary<Image, Sprite> _plSprite = new Dictionary<Image, Sprite>();
+        private static readonly Dictionary<Image, Image.Type> _plType = new Dictionary<Image, Image.Type>();
 
-        /// <summary>
-        /// Minimal 下的船员列表配色：原版这块是「橙色标题 + 橙色名条直接浮在游戏画面上」，
-        /// 在亮场景里几乎看不见。这里只靠底色/图标色提对比，不动任何布局与文字。
-        /// </summary>
-        // 透明度整体再压一档：原来的 0.55 底板 + 0.35 名条叠起来接近实心黑，
-        // 在飞船里抬头一看就是一块黑板。降到 0.34 / 0.16 之后场景能透上来，
-        // 靠极淡的白色细线（PlayerListTrackMinimal）做分隔，比再加一层深色块干净。
-        private static readonly Color PlayerListPanelMinimal = new Color(0f, 0f, 0f, 0.14f);
-        private static readonly Color PlayerListSlotMinimal = new Color(0f, 0f, 0f, 0.16f);
-        // 这条是 slot 自己的底/分隔，不换色相、只把 alpha 从 0.85 压到 0.20：
-        // 换色相容易在亮场景里变成一块白斑，降透明度才是安全的"变淡"。
-        private static readonly Color PlayerListTrackMinimal = new Color(0.30f, 0.30f, 0.30f, 0.20f);
+        // 名条悬停：指针换行时给旧行、新行各推一次目标色，中间由状态过渡器插值，不逐帧写色。
+        private static readonly Dictionary<Image, StateTransition> _plSlotStates = new Dictionary<Image, StateTransition>();
+        private static Image _plHoverSlot;
 
-        /// <summary>
-        /// Classic 下的船员列表配色：原版这块底板是 DialogueBoxSimple 白色九宫格贴图，
-        /// 直接铺在场景上就是一大块白板，和 Lethal Company 的暗色工业氛围完全不搭。
-        /// 这里换成「近黑褐 + 极低透明度」的同类质感：仍然是半透明能看见身后场景，
-        /// 只是把亮度压到和游戏 UI 一个档位；几何、层级、交互一律不动。
-        /// </summary>
-        // Classic 同步放透：0.86 的底板在 ESC 里几乎完全不透光，贴着画面像一张贴纸。
-        // 0.58 / 0.38 既保住暗色工业味，又让背后的飞船结构隐约可见，层次才立得住。
-        private static readonly Color PlayerListPanelStyled = new Color(0.035f, 0.032f, 0.030f, 0.22f);
-        private static readonly Color PlayerListSlotStyled = new Color(0.085f, 0.080f, 0.074f, 0.38f);
-        // 同上：暖灰保留工业味，只降 alpha，不做色相漂移。
-        private static readonly Color PlayerListTrackStyled = new Color(0.175f, 0.170f, 0.165f, 0.22f);
+        // ESC 面板配色全部收在 ThemeUi 令牌里（EscBackdrop / EscFrame / ListPanel / ListSlot / ListTrack）：
+        // 之前这里的 Minimal 与 Classic 各有一组写死的黑/褐常量，和主菜单、设置页的取色是两套账；
+        // 0.0.2 起统一从 ThemeUi 取，主题切换即时生效，也保证「一根橙、三档底」在全模组一致。
 
         // 子图重建节流：正常情况下靠「实例变化 / 子节点数量变化 / 引用失效」立刻重建，
         // 1s 一次的全量兜底只用于极端情况（列表内部换了容器但子节点数量恰好不变）。
@@ -193,8 +199,9 @@ namespace LethalMenuUI
         private static readonly Dictionary<TextMeshProUGUI, TextAlignmentOptions> _mainLabelAlts =
             new Dictionary<TextMeshProUGUI, TextAlignmentOptions>();
 
-        /// <summary>船员列表底板原始贴图（DialogueBoxSimple 那圈黑丝线），用于还原。</summary>
+        /// <summary>船员列表底板原始贴图（DialogueBoxSimple 那圈黑丝线）与绘制模式，用于还原。</summary>
         private static Sprite _plPanelSprite;
+        private static Image.Type _plPanelType;
         private static bool _plPanelSpriteCaptured;
         private static bool _plPanelSpriteHidden;
 
@@ -219,7 +226,7 @@ namespace LethalMenuUI
         {
             _nextScan = 0f;
             _nextDress = 0f;
-            _dressKey = null;
+            _hasDressStamp = false;
         }
 
         internal static void Tick()
@@ -254,7 +261,22 @@ namespace LethalMenuUI
 
             // 每帧的轻活：Steam 头像取数 + 船员列表滚轮滚动。
             // 不能等 0.1s 的排版节拍，否则滚一下轮子要等好几帧才动，手感很拖。
-            PlayerCardUi.Frame();
+            // 性能：只在 ESC 真正展开时才驱动——ESC 关着的时候这块每帧空转（输入轮询、头像同步）纯属白费。
+            if (_root != null && _root.gameObject.activeInHierarchy)
+            {
+                PlayerCardUi.Frame();
+
+                // 展开瞬间的面板淡入：只在「关→开」这一帧起手，之后由 UiMotion 每帧推进，不再逐帧写色。
+                TickPanelFade();
+
+                // 名条悬停同样只每帧判定一次指针落在哪一行，颜色交给状态过渡器插值。
+                TickPlayerListHover();
+            }
+            else
+            {
+                // 面板整棵不在了：标记为关闭，下次展开重新起一次淡入。
+                _escOpen = false;
+            }
 
             if (Time.unscaledTime < _nextScan)
             {
@@ -457,6 +479,11 @@ namespace LethalMenuUI
                     Rebind();
                 }
 
+                // 打开瞬间必须强制重刷一次：ESC 关闭时根节点就已经被定位（QuickMenu 常驻在场景里），
+                // 那时按钮全部 inactiveInHierarchy，ApplyMainButtonRow 会因「没有可见按钮」提前返回；
+                // 而指纹（不含 active 状态）之后一直不变，导致底部横排在真正打开后永远不生效。
+                _nextDress = 0f;
+                _hasDressStamp = false;
                 Dress();
                 _nextScan = Time.unscaledTime + ScanInterval;
             }
@@ -498,6 +525,14 @@ namespace LethalMenuUI
             _underlines.Clear();
             _bg.Clear();
             _bgColor.Clear();
+            _bgSprite.Clear();
+            _bgType.Clear();
+            // 淡入通道的终点是「主题目标色」，ESC 已经关了，直接收口到目标值再摘引用，
+            // 不能让过渡器继续给即将被还原的底板写色。
+            FinishBgStates();
+            // 按钮底块的悬停通道同理：ESC 关了，先推到终点再摘表，别让过渡器追着旧底图写色。
+            FinishBtnStates();
+            _escOpen = false;
             _backdrop = null;
             _header = null;
             _appliedTheme = null;
@@ -724,6 +759,10 @@ namespace LethalMenuUI
         {
             _bg.Clear();
             _bgColor.Clear();
+            _bgSprite.Clear();
+            _bgType.Clear();
+            _bgStates.Clear();
+            _escOpen = false;
             _backdrop = null;
             _header = null;
 
@@ -783,6 +822,10 @@ namespace LethalMenuUI
 
             _bg.Add(img);
             _bgColor[img] = img.color;
+
+            // 贴图与绘制模式同样只在第一次见到时记：之后我们自己会把它换成圆角九宫格。
+            _bgSprite[img] = img.sprite;
+            _bgType[img] = img.type;
         }
 
         private static Snap SnapOf(Button b)
@@ -803,6 +846,8 @@ namespace LethalMenuUI
                 s.Bg = img;
                 s.BgColor = img.color;
                 s.BgEnabled = img.enabled;
+                s.BgSprite = img.sprite;
+                s.BgType = img.type;
             }
 
             var stroke = b.GetComponent<Outline>();
@@ -897,10 +942,13 @@ namespace LethalMenuUI
             // 这一轮写出去的值必然和上一轮一模一样，而 UGUI 被写一次就给 Canvas 打脏，
             // 帧末重建网格 + TMP 重新光栅化，肉眼就是 1~2 像素的抖。所以先算指纹，
             // 一样就整轮跳过；卡片自己的数据（静音、说话电平）随时会变，那部分不跳过。
-            string dressKey = DressKey(minimal, pick, hover);
-            if (dressKey != _dressKey)
+            // 0.0.2：指纹从「每次 string.Concat 拼一串」改成值类型结构体逐字段比较（零 GC），
+            // 并把「根节点是否激活」纳入指纹（打开/关闭 ESC 都会立刻触发一次重刷）。
+            DressStamp stamp = MakeDressStamp(minimal, pick, hover);
+            if (!_hasDressStamp || !stamp.Same(_dressStamp))
             {
-                _dressKey = dressKey;
+                _dressStamp = stamp;
+                _hasDressStamp = true;
                 for (int i = 0; i < _buttons.Count; i++)
                 {
                     var b = _buttons[i];
@@ -929,12 +977,8 @@ namespace LethalMenuUI
 
             if (_header != null)
             {
-                // 标题（PAUSED / Crew）两套接管主题都用主题橙，只有 Vanilla 回到原色。
-                // Minimal 下必须跟按钮字同档（AccentText），否则同屏会出现两种橙：
-                // 按钮 AccentText(1,0.56,0.24) vs 标题 Accent(1,0.40,0.09)。
-                var want = !styled
-                    ? _headerColor
-                    : (ThemeUi.Minimal ? ThemeUi.AccentText : ThemeUi.Accent);
+                // 标题（PAUSED / Crew）两套接管主题统一取主题强调色令牌（与按钮字同色），只有 Vanilla 回到原色。
+                var want = !styled ? _headerColor : ThemeUi.Tokens.Primary;
                 if (_header.color != want)
                 {
                     _header.color = want;
@@ -945,21 +989,42 @@ namespace LethalMenuUI
         }
 
         /// <summary>
-        /// Dress 的内容指纹：主题、按钮集合、玩家列表根与子项数、悬停与选中目标、字号。
-        /// 这些都没变，说明这一轮重刷写不出任何新值，直接跳过即可。
+        /// Dress 的内容指纹（值类型，零 GC）：主题、根/列表实例、按钮数、子项数、悬停/选中目标、
+        /// 根节点是否激活、配置字号。逐字段比较，全部相同说明这一轮写不出任何新值，整轮跳过。
         /// </summary>
-        private static string DressKey(bool minimal, Button pick, Button hover)
+        private struct DressStamp
+        {
+            internal int Theme;
+            internal int RootId;
+            internal int ListId;
+            internal int ListKids;
+            internal int PickId;
+            internal int HoverId;
+            internal int Active;
+            internal int Font;
+
+            internal bool Same(DressStamp o)
+            {
+                return Theme == o.Theme && RootId == o.RootId && ListId == o.ListId
+                    && ListKids == o.ListKids && PickId == o.PickId && HoverId == o.HoverId
+                    && Active == o.Active && Font == o.Font;
+            }
+        }
+
+        private static DressStamp MakeDressStamp(bool minimal, Button pick, Button hover)
         {
             var list = PlayerListRoot();
-            int listId = list != null ? list.GetInstanceID() : 0;
-            int listKids = list != null ? list.childCount : 0;
-            int rootId = _root != null ? _root.GetInstanceID() : 0;
-            int pickId = pick != null ? pick.GetInstanceID() : 0;
-            int hoverId = hover != null ? hover.GetInstanceID() : 0;
+            var stamp = new DressStamp();
+            stamp.Theme = ThemeUi.Minimal ? 2 : (ThemeUi.Styled ? 1 : 0);
+            stamp.RootId = _root != null ? _root.GetInstanceID() : 0;
+            stamp.ListId = list != null ? list.GetInstanceID() : 0;
+            stamp.ListKids = list != null ? list.childCount : 0;
+            stamp.PickId = pick != null ? pick.GetInstanceID() : 0;
+            stamp.HoverId = hover != null ? hover.GetInstanceID() : 0;
+            stamp.Active = _root != null && _root.gameObject.activeInHierarchy ? 1 : 0;
             float font = LethalMenuUIPlugin.CfgFontSize != null ? LethalMenuUIPlugin.CfgFontSize.Value : 0f;
-            return string.Concat(ThemeUi.CurrentName, minimal ? ":min" : ":cls", ":", _buttons.Count,
-                ":", _snaps.Count, ":", rootId, ":", listId, ":", listKids, ":", pickId, ":", hoverId,
-                ":", font.ToString("0.##"));
+            stamp.Font = Mathf.RoundToInt(font * 100f);
+            return stamp;
         }
 
         /// <summary>
@@ -1012,8 +1077,8 @@ namespace LethalMenuUI
         }
 
         /// <summary>
-        /// Minimal 下所有按钮文字统一满亮橙，选中态仅靠下划线表达；
-        /// Classic 下按钮画成深红底色块 + 1 像素橙边 + 橙字；
+        /// Minimal 下所有按钮文字统一满亮橙、底图与描边全透明，选中态仅靠下划线表达；
+        /// Classic 下按钮画成统一暗色圆角底块 + 主题橙细边 + 高亮橙字；
         /// Vanilla 下把快照里的原版值逐项写回。
         /// </summary>
         private static void Apply(Button b, Snap s, bool minimal, Button pick, Button hover)
@@ -1026,7 +1091,31 @@ namespace LethalMenuUI
                 // 避免出现“整片按钮都变暗、也没有下划线”的空选中态。
                 bool hasPick = pick != null;
                 bool selected = hasPick ? ReferenceEquals(pick, b) : IsSelected(b);
-                Color labelWant = ThemeUi.AccentText;
+                Color labelWant = ThemeUi.Tokens.Primary;
+
+                // Minimal 是「无底块、无边框」：底图压成全透明并去掉圆角，
+                // 描边压成全透明（仍保留组件，切回 Classic / Vanilla 时按快照还原）。
+                // 船员列表子树里的图标按钮交给 ApplyPlayerList 配色，不在这里抹掉。
+                if (!InPlayerList(b))
+                {
+                    if (s.Bg != null)
+                    {
+                        if (b.transition != Selectable.Transition.None)
+                        {
+                            b.transition = Selectable.Transition.None;
+                        }
+
+                        if (!s.Bg.enabled) s.Bg.enabled = true;
+                        if (s.Bg.sprite != null || s.Bg.type != Image.Type.Simple) ThemeUi.ApplySquare(s.Bg);
+                        if (s.Bg.color != ThemeUi.Clear) s.Bg.color = ThemeUi.Clear;
+                    }
+
+                    if (s.Stroke != null)
+                    {
+                        if (s.Stroke.effectColor != ThemeUi.Clear) s.Stroke.effectColor = ThemeUi.Clear;
+                        if (!s.Stroke.enabled) s.Stroke.enabled = true;
+                    }
+                }
 
                 if (label != null)
                 {
@@ -1056,18 +1145,20 @@ namespace LethalMenuUI
                 // 原版靠这块橙色高亮图表达选中；Minimal 收起来（压成透明，仍保留 enabled 供判定）。
                 if (s.Highlight != null && s.Highlight.color.a > 0.001f)
                 {
-                    s.Highlight.color = new Color(s.HighlightColor.r, s.HighlightColor.g, s.HighlightColor.b, 0f);
+                    s.Highlight.color = ThemeUi.WithAlpha(s.HighlightColor, 0f);
                 }
 
                 RefreshUnderline(b, label, selected);
                 return;
             }
 
-            // ── Classic：深红底色块 + 1px 橙边 + 橙字，与主菜单按钮、设置页标签同一套视觉 ──
+            // ── Classic：统一暗色圆角底块 + 1px 主题橙细边 + 高亮橙字，与主菜单按钮、设置页标签同一套视觉 ──
             // 底色块画在按钮自己的 targetGraphic 上（不像 Minimal 那样另建一层），
             // 所以热区、层级、alpha 射线都不变，只是换了个颜色。
             if (ThemeUi.Styled && !InPlayerList(b))
             {
+                bool hot = ReferenceEquals(hover, b) || IsSelected(b);
+
                 if (s.Bg != null)
                 {
                     // 原版靠 ColorTint 换色，会把这个深红再乘一层，色值就不受控了；先掐掉过渡，
@@ -1082,8 +1173,21 @@ namespace LethalMenuUI
                         s.Bg.enabled = true;
                     }
 
-                    Color block = ThemeUi.ClassicBlock(ReferenceEquals(hover, b));
-                    if (s.Bg.color != block)
+                    // 圆角走主题分级：ESC 主按钮只有 30 高，取 Sm 一档（4/6/8 三档里最贴行高的一档），
+                    // 与主菜单那种 40+ 高的大按钮的 Md 区分开，避免小行被削成胶囊。
+                    if (s.Bg.sprite != ThemeUi.RoundSprite(RoundRadius.Sm) || s.Bg.type != Image.Type.Sliced)
+                    {
+                        ThemeUi.ApplyRounded(s.Bg, RoundRadius.Sm);
+                    }
+
+                    Color block = hot ? ThemeUi.Tokens.PlateHover : ThemeUi.Tokens.PlateIdle;
+                    var blockState = BtnState(b, s.Bg);
+                    if (blockState != null)
+                    {
+                        // 悬停/离场都从当前色平滑插值，连点时也不会跳变。
+                        blockState.SetColor(block, UiMotion.HoverDuration, MotionCurve.Standard);
+                    }
+                    else if (s.Bg.color != block)
                     {
                         s.Bg.color = block;
                     }
@@ -1105,12 +1209,15 @@ namespace LethalMenuUI
 
                 if (stroke != null)
                 {
-                    if (stroke.effectColor != ThemeUi.Accent)
+                    // 边线随热态走：静息用弱描边令牌，悬停/选中用强调描边令牌。
+                    var wantStroke = hot ? ThemeUi.Tokens.Outline : ThemeUi.Tokens.OutlineVariant;
+                    if (stroke.effectColor != wantStroke)
                     {
-                        stroke.effectColor = ThemeUi.Accent;
+                        stroke.effectColor = wantStroke;
                     }
 
-                    var dist = new Vector2(1f, -1f);
+                    // 描边偏移取主题的发丝线宽（1px），不再写字面量。
+                    var dist = new Vector2(ThemeUi.StrokeWidthHairline, -ThemeUi.StrokeWidthHairline);
                     if (stroke.effectDistance != dist)
                     {
                         stroke.effectDistance = dist;
@@ -1131,9 +1238,8 @@ namespace LethalMenuUI
 
                 if (label != null)
                 {
-                    // 与 ApplyMainButtonRow 保持同一档色：Minimal 用 AccentText，其余用 Accent。
-                    // 否则 Minimal 下会先刷成 Accent 再被覆盖，热切主题时有一帧两种橙。
-                    Color wantLabel = ThemeUi.Minimal ? ThemeUi.AccentText : ThemeUi.Accent;
+                    // 标签走主题强调色令牌（Classic 与 Minimal 的 Primary 同为品牌橙，明度由令牌统一管理）。
+                    Color wantLabel = ThemeUi.Tokens.Primary;
                     if (label.color != wantLabel)
                     {
                         label.color = wantLabel;
@@ -1155,7 +1261,7 @@ namespace LethalMenuUI
                 // 选中/悬停只由底色块提亮一档表达，所以横线也不出现。
                 if (s.Highlight != null && s.Highlight.color.a > 0.001f)
                 {
-                    s.Highlight.color = new Color(s.HighlightColor.r, s.HighlightColor.g, s.HighlightColor.b, 0f);
+                    s.Highlight.color = ThemeUi.WithAlpha(s.HighlightColor, 0f);
                 }
 
                 RefreshUnderline(b, label, false);
@@ -1163,6 +1269,9 @@ namespace LethalMenuUI
             }
 
             // ── 以下是 Vanilla 的逐项还原 ──
+            // 底块可能还停在悬停过渡的中间帧上：先收口（推到目标色）再摘表，
+            // 否则下面写回原版色之后过渡器还会继续往底图上写令牌色。
+            ReleaseBtnState(b);
             // 过渡与乘色：Classic 期间被关掉/写过，必须原样写回，否则按钮回到"颜色对、悬停没反应"。
             if (b.transition != s.Transition)
             {
@@ -1189,6 +1298,10 @@ namespace LethalMenuUI
 
             if (s.Bg != null)
             {
+                // 圆角 sprite 与类型也必须还原：Classic 会把它们换成圆角九宫格。
+                if (s.Bg.sprite != s.BgSprite) s.Bg.sprite = s.BgSprite;
+                if (s.Bg.type != s.BgType) s.Bg.type = s.BgType;
+
                 if (s.Bg.color != s.BgColor)
                 {
                     s.Bg.color = s.BgColor;
@@ -1383,6 +1496,18 @@ namespace LethalMenuUI
             // 字号上限统一压到 15：原版选中项会被临时放大到 19 号，字号一变字宽就变，
             // 按钮热区还按上一次的字宽算，玩家点在自己看到的字上就命中隔壁。
             // 横排下字框固定成按钮宽，超出时由 TMP 自己往下缩（下限 9 号），既有边界感也不会串行。
+            // 同时必须关掉自动换行：像「复制房间 ID」这种长文案在 96 宽的框里会被折成两行，
+            // 单行 + 自适应缩字才是横排按钮该有的样子。
+            if (label.enableWordWrapping)
+            {
+                label.enableWordWrapping = false;
+            }
+
+            if (label.overflowMode != TextOverflowModes.Overflow)
+            {
+                label.overflowMode = TextOverflowModes.Overflow;
+            }
+
             if (!label.enableAutoSizing)
             {
                 label.enableAutoSizing = true;
@@ -1967,7 +2092,7 @@ namespace LethalMenuUI
 
             // 原版 hover 时可能同时点亮多个 SelectionHighlight，Minimal 只允许一个按钮带下划线。
             var chosen = minimal ? PickUnderlineTarget() : null;
-            Color labelWant = minimal ? ThemeUi.AccentText : ThemeUi.Accent;
+            Color labelWant = ThemeUi.Tokens.Primary;
 
             for (int i = 0; i < _mainLabels.Count; i++)
             {
@@ -2005,7 +2130,7 @@ namespace LethalMenuUI
                 var hl = _mainHighlights[i];
                 if (hl != null && hl.color.a > 0.001f)
                 {
-                    hl.color = new Color(hl.color.r, hl.color.g, hl.color.b, 0f);
+                    hl.color = ThemeUi.WithAlpha(hl.color, 0f);
                 }
             }
         }
@@ -2178,15 +2303,73 @@ namespace LethalMenuUI
         }
 
         /// <summary>
-        /// Classic 的背景压暗：只压 RGB，alpha 原样保留 —— 这几块面板的 alpha 决定它遮住多少
-        /// 游戏画面，动 alpha 会让背景忽明忽暗。系数 0.18 是实机两轮调出来的：
-        /// 0.55 时底板和上面的 ClassicBlockIdle 深红块几乎同值，按钮只剩一圈橙边、块看不见；
-        /// 0.30 时差值只有十来级灰阶，肉眼仍分不出块和底板；压到 0.18 底板接近纯黑，
-        /// 深红块才浮得出来，同时整体比原版更暗。
+        /// 背景块的目标色：一条式子覆盖这几块底图的三套主题。淡入起点与稳态写色共用同一份推导，
+        /// 免得「淡入结束写一次、稳态又写一次」两处各算一遍，色值在半路漂移。
         /// </summary>
-        private static Color Darkened(Color c)
+        private static Color BackgroundWant(Image img, bool minimal, Color origin)
         {
-            return new Color(c.r * 0.18f, c.g * 0.18f, c.b * 0.18f, c.a);
+            if (ReferenceEquals(img, _backdrop))
+            {
+                // 全屏底板：两套主题统一用 ThemeUi.Tokens.Background（Classic 暖黑半透、Minimal 纯黑半透），
+                // 保持半透明能看见身后场景；Vanilla 原样还原。
+                return ThemeUi.Styled ? ThemeUi.Tokens.Background : origin;
+            }
+
+            if (minimal)
+            {
+                // Minimal 把这几块面板压成透明（露出纯黑背板），RGB 留着便于还原。
+                return ThemeUi.WithAlpha(origin, 0f);
+            }
+
+            if (ThemeUi.Styled)
+            {
+                // Classic 统一成 EscFrame 暖炭色，alpha 沿用原版，遮罩透明度不变。
+                return ThemeUi.WithAlpha(ThemeUi.Tokens.EscFrame, origin.a);
+            }
+
+            return origin;
+        }
+
+        /// <summary>
+        /// 背景块的贴图与圆角：全屏遮罩保持直角（圆角会把身后画面的四角露出来，像少画了一块），
+        /// 其余面板走 Lg 一档。Vanilla 连 sprite/type 一起还原 —— 原版九宫格不能被留成我们的圆角贴图。
+        /// </summary>
+        private static void ApplyBackgroundRound(Image img)
+        {
+            Sprite sprite;
+            if (!_bgSprite.TryGetValue(img, out sprite))
+            {
+                return;
+            }
+
+            Image.Type type;
+            if (!_bgType.TryGetValue(img, out type))
+            {
+                type = Image.Type.Sliced;
+            }
+
+            if (!ThemeUi.Styled)
+            {
+                if (img.sprite != sprite)
+                {
+                    img.sprite = sprite;
+                }
+
+                if (img.type != type)
+                {
+                    img.type = type;
+                }
+
+                return;
+            }
+
+            if (ReferenceEquals(img, _backdrop))
+            {
+                ThemeUi.ApplySquare(img);
+                return;
+            }
+
+            ThemeUi.ApplyRounded(img, RoundRadius.Lg);
         }
 
         private static void ApplyBackgrounds(bool minimal)
@@ -2205,33 +2388,99 @@ namespace LethalMenuUI
                     continue;
                 }
 
-                Color want;
-                if (ReferenceEquals(img, _backdrop))
-                {
-                    // 全屏底板：Minimal 用半透明黑压暗画面但保持透出（与原版一致，绝不遮挡游戏画面）；
-                    // Classic 在原色基础上压暗一档 —— 底板亮着的话，上面那块深红按钮反而显得脏；
-                    // Vanilla 原样还原。
-                    want = minimal ? BackdropMinimalColor : (ThemeUi.Styled ? Darkened(origin) : origin);
+                Color want = BackgroundWant(img, minimal, origin);
 
-                    if (minimal && !_backdropLogged)
-                    {
-                        _backdropLogged = true;
-                        LethalMenuUIPlugin.L.LogInfo("[LethalMenuUI] ESC 全屏底板 " + PathOf(_backdrop.transform)
-                            + " 原色=" + ColorOf(origin) + " → Minimal 目标=" + ColorOf(BackdropMinimalColor));
-                    }
-                }
-                else
+                if (ReferenceEquals(img, _backdrop) && minimal && !_backdropLogged)
                 {
-                    // Minimal 把这几块面板全压成透明（露出纯黑背板）；Classic 保留但压暗，让深红按钮浮起来。
-                    want = minimal
-                        ? new Color(origin.r, origin.g, origin.b, 0f)
-                        : (ThemeUi.Styled ? Darkened(origin) : origin);
+                    _backdropLogged = true;
+                    LethalMenuUIPlugin.L.LogInfo("[LethalMenuUI] ESC 全屏底板 " + PathOf(_backdrop.transform)
+                        + " 原色=" + ColorOf(origin) + " → 主题目标=" + ColorOf(want));
+                }
+
+                ApplyBackgroundRound(img);
+
+                // 淡入通道在跑的时候由它逐帧接管颜色：这里一写就会把它推回起点，画面闪一下。
+                StateTransition fade;
+                if (_bgStates.TryGetValue(img, out fade) && fade != null && fade.Busy)
+                {
+                    continue;
                 }
 
                 if (img.color != want)
                 {
                     img.color = want;
                 }
+            }
+        }
+
+        /// <summary>收口全部面板淡入通道再丢引用：只对还活着的 Graphic 调 Finish。</summary>
+        private static void FinishBgStates()
+        {
+            foreach (var kv in _bgStates)
+            {
+                if (kv.Key != null && kv.Value != null)
+                {
+                    kv.Value.Finish();
+                }
+            }
+
+            _bgStates.Clear();
+        }
+
+        /// <summary>
+        /// 面板展开淡入：只在 ESC「由关到开」的那一帧起手，把每块底板从同一色相的 alpha=0
+        /// 平滑升到目标色。主体走 EmphasizedDecelerate + DialogEnterDuration，与弹窗同一节奏；
+        /// 颜色全程不变、只抬透明度，观感是面板浮出来，而不是整块闪一下。
+        /// Vanilla 要求 100% 原版外观，所以连起手都不做。
+        /// </summary>
+        private static void TickPanelFade()
+        {
+            if (_root == null || !_root.gameObject.activeInHierarchy)
+            {
+                _escOpen = false;
+                return;
+            }
+
+            if (_escOpen)
+            {
+                return;
+            }
+
+            _escOpen = true;
+
+            if (!ThemeUi.Styled)
+            {
+                return;
+            }
+
+            bool minimal = ThemeUi.Current == ModeTheme.Minimal;
+            for (int i = 0; i < _bg.Count; i++)
+            {
+                var img = _bg[i];
+                if (img == null)
+                {
+                    continue;
+                }
+
+                Color origin;
+                if (!_bgColor.TryGetValue(img, out origin))
+                {
+                    continue;
+                }
+
+                StateTransition fade;
+                if (!_bgStates.TryGetValue(img, out fade) || fade == null)
+                {
+                    fade = UiMotion.Attach(img);
+                    _bgStates[img] = fade;
+                }
+
+                Color want = BackgroundWant(img, minimal, origin);
+
+                // 先收口上一轮（同一块底板上次展开可能还没跑完），再把起点钉到透明。
+                fade.Finish();
+                img.color = ThemeUi.WithAlpha(want, 0f);
+                fade.SetColor(want, UiMotion.DialogEnterDuration, MotionCurve.EmphasizedDecelerate);
             }
         }
 
@@ -2282,6 +2531,10 @@ namespace LethalMenuUI
                 {
                     _plOrigin[img] = img.color;
                     _plKind[img] = ClassifyPlayerListNode(img);
+                    // 贴图与绘制模式同理只在第一次记录：名条马上会被换成圆角九宫格，
+                    // 拿换过的值当原图，切回 Vanilla 就还原不回原版那张。
+                    _plSprite[img] = img.sprite;
+                    _plType[img] = img.type;
                 }
 
                 _plImages.Add(img);
@@ -2327,23 +2580,30 @@ namespace LethalMenuUI
             {
                 _plOrigin.Remove(dead[i]);
                 _plKind.Remove(dead[i]);
+                _plSprite.Remove(dead[i]);
+                _plType.Remove(dead[i]);
+                ReleaseSlotState(dead[i]);
             }
         }
 
         private static void ResetPlayerList()
         {
+            FinishSlotStates();
             _playerList = null;
             _playerListChildren = -1;
             _nextPlayerListRebuild = 0f;
             _plImages.Clear();
             _plOrigin.Clear();
             _plKind.Clear();
+            _plSprite.Clear();
+            _plType.Clear();
             _plAppliedTheme = null;
         }
 
         /// <summary>ESC 关闭时调用：只丢缓存子图与失效引用，保留还活着的节点的原色记录。</summary>
         private static void ReleasePlayerList()
         {
+            FinishSlotStates();
             _playerList = null;
             _playerListChildren = -1;
             _nextPlayerListRebuild = 0f;
@@ -2390,6 +2650,17 @@ namespace LethalMenuUI
             if (string.Equals(img.transform.name, "Image", StringComparison.Ordinal))
             {
                 return PlKindAccentIcon;
+            }
+
+            // 分隔：原版行与行之间偶有极细的 Line / Divider 贴图。放在最后判、只认名字，
+            // 免得把名条 / 图标 / 滑条里名字带 Line 的子图抢走；找不到就当作没有分隔线
+            // （绝不新建节点去凑视觉）。
+            string name = img.transform.name;
+            if (name.IndexOf("Line", StringComparison.Ordinal) >= 0
+                || name.IndexOf("Divider", StringComparison.Ordinal) >= 0
+                || name.IndexOf("Separator", StringComparison.Ordinal) >= 0)
+            {
+                return PlKindDivider;
             }
 
             // Fill 等本来就 disabled / 无 sprite，保持原样不写色。
@@ -2463,6 +2734,29 @@ namespace LethalMenuUI
                 }
 
                 Color want = ThemeUi.Styled ? PlayerListStyledColor(kind, origin) : origin;
+
+                // 名条与分隔线的贴图跟着主题走（分级圆角），图标、头像、滑条的原版美术一律不碰。
+                ApplyPlayerListShape(img, kind);
+
+                if (!ThemeUi.Styled)
+                {
+                    // 切回 Vanilla：先把名条的过渡通道收口到静息色再摘表，否则它会继续给已还原的原色写目标色。
+                    ReleaseSlotState(img);
+                }
+
+                // 悬停行由 TickPlayerListHover 独占，稳态写色不插手。
+                if (ReferenceEquals(img, _plHoverSlot))
+                {
+                    continue;
+                }
+
+                // 过渡通道在跑的时候逐帧插值，这里一写就会把动画掐断。
+                StateTransition slot;
+                if (_plSlotStates.TryGetValue(img, out slot) && slot != null && slot.Busy)
+                {
+                    continue;
+                }
+
                 if (img.color != want)
                 {
                     img.color = want;
@@ -2488,6 +2782,268 @@ namespace LethalMenuUI
                         + _plImages.Count + " 个");
                 }
             }
+        }
+
+        /// <summary>
+        /// 列表子图的贴图与圆角：名条走 Sm 一档（行高小，再大就成了胶囊），分隔线走 Xs 一档，
+        /// 其余节点贴图一律不动。底板（PlKindPanel）由 ApplyPlayerListFrame 统一处理，
+        /// 因为它的贴图还要看「隐藏黑丝线」的配置开关。Vanilla 逐项还原 sprite/type。
+        /// </summary>
+        private static void ApplyPlayerListShape(Image img, int kind)
+        {
+            if (kind == PlKindPanel)
+            {
+                return;
+            }
+
+            Sprite sprite;
+            if (!_plSprite.TryGetValue(img, out sprite))
+            {
+                return;
+            }
+
+            Image.Type type;
+            if (!_plType.TryGetValue(img, out type))
+            {
+                type = Image.Type.Simple;
+            }
+
+            bool shaped = ThemeUi.Styled && (kind == PlKindSlotName || kind == PlKindDivider);
+            if (!shaped)
+            {
+                if (img.sprite != sprite)
+                {
+                    img.sprite = sprite;
+                }
+
+                if (img.type != type)
+                {
+                    img.type = type;
+                }
+
+                return;
+            }
+
+            ThemeUi.ApplyRounded(img, kind == PlKindSlotName ? RoundRadius.Sm : RoundRadius.Xs);
+        }
+
+        /// <summary>
+        /// 名条悬停：每帧只判定指针落在哪一行，换行时给新旧两行各推一次目标色，中间交给
+        /// UiMotion 的状态过渡器插值。只写名条底板的颜色，不动 active、层级、热区、文字与 interactable，
+        /// 所以原版行的结构与点击行为完全不变。
+        /// </summary>
+        private static void TickPlayerListHover()
+        {
+            if (!ThemeUi.Styled || _playerList == null || !_playerList.gameObject.activeInHierarchy)
+            {
+                SetHoverSlot(null);
+                return;
+            }
+
+            Vector2 pos;
+            if (!TryMouseScreen(out pos))
+            {
+                SetHoverSlot(null);
+                return;
+            }
+
+            Image hit = null;
+            for (int i = 0; i < _plImages.Count; i++)
+            {
+                var img = _plImages[i];
+                if (img == null || !img.isActiveAndEnabled)
+                {
+                    continue;
+                }
+
+                int kind;
+                if (!_plKind.TryGetValue(img, out kind) || kind != PlKindSlotName)
+                {
+                    continue;
+                }
+
+                var rt = img.rectTransform;
+                if (rt == null)
+                {
+                    continue;
+                }
+
+                if (RectTransformUtility.RectangleContainsScreenPoint(rt, pos, UiCameraOf(rt)))
+                {
+                    hit = img;
+                    break;
+                }
+            }
+
+            SetHoverSlot(hit);
+        }
+
+        /// <summary>取这个 RectTransform 所在 Canvas 的相机：Overlay 画布没有相机，传 null 才是正确解法。</summary>
+        private static Camera UiCameraOf(RectTransform rt)
+        {
+            var canvas = rt.GetComponentInParent<Canvas>();
+            if (canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay)
+            {
+                return null;
+            }
+
+            return canvas.worldCamera;
+        }
+
+        private static void SetHoverSlot(Image next)
+        {
+            if (ReferenceEquals(next, _plHoverSlot))
+            {
+                return;
+            }
+
+            PushSlotColor(_plHoverSlot, false);
+            _plHoverSlot = next;
+            PushSlotColor(_plHoverSlot, true);
+        }
+
+        private static void PushSlotColor(Image img, bool hover)
+        {
+            if (img == null)
+            {
+                return;
+            }
+
+            Color origin;
+            if (!_plOrigin.TryGetValue(img, out origin))
+            {
+                return;
+            }
+
+            Color baseColor = PlayerListStyledColor(PlKindSlotName, origin);
+            Color want = baseColor;
+            if (hover)
+            {
+                // 悬停只抬透明度、不动色相：幅度取 StateLayerHover 的 alpha。
+                // Minimal 下该值是 0，于是 Minimal 天然没有悬停提亮，符合「纯黑无框裸橙字」的克制。
+                want = ThemeUi.WithAlpha(baseColor, baseColor.a + ThemeUi.Tokens.StateLayerHover.a);
+            }
+
+            StateTransition st;
+            if (!_plSlotStates.TryGetValue(img, out st) || st == null)
+            {
+                st = UiMotion.Attach(img);
+                _plSlotStates[img] = st;
+            }
+
+            st.SetColor(want, UiMotion.HoverDuration, MotionCurve.Standard);
+        }
+
+        private static void ReleaseSlotState(Image img)
+        {
+            if (img == null)
+            {
+                return;
+            }
+
+            StateTransition st;
+            if (!_plSlotStates.TryGetValue(img, out st))
+            {
+                return;
+            }
+
+            if (st != null)
+            {
+                st.Finish();
+            }
+
+            _plSlotStates.Remove(img);
+        }
+
+        /// <summary>收口全部名条过渡通道再丢引用：先把终点改回静息色，避免把悬停色留在还原后的原版行上。</summary>
+        private static void FinishSlotStates()
+        {
+            foreach (var kv in _plSlotStates)
+            {
+                var img = kv.Key;
+                var st = kv.Value;
+                if (img == null || st == null)
+                {
+                    continue;
+                }
+
+                Color origin;
+                if (_plOrigin.TryGetValue(img, out origin))
+                {
+                    st.SetColor(PlayerListStyledColor(PlKindSlotName, origin));
+                }
+
+                st.Finish();
+            }
+
+            _plSlotStates.Clear();
+            _plHoverSlot = null;
+        }
+
+        /// <summary>
+        /// 主按钮底块的悬停过渡器：第一次用到时挂到那张底图上，之后复用。
+        /// 底图被换成圆角九宫格时 Graphic 本身没变，所以通道能一直续着用。
+        /// </summary>
+        private static StateTransition BtnState(Button b, Image bg)
+        {
+            if (b == null || bg == null)
+            {
+                return null;
+            }
+
+            StateTransition st;
+            if (_btnStates.TryGetValue(b, out st) && st != null)
+            {
+                return st;
+            }
+
+            st = UiMotion.Attach(bg);
+            if (st == null)
+            {
+                return null;
+            }
+
+            _btnStates[b] = st;
+            return st;
+        }
+
+        /// <summary>单个按钮的底块过渡收口并摘表：Vanilla 写回原版色之前必须先走这里。</summary>
+        private static void ReleaseBtnState(Button b)
+        {
+            if (b == null)
+            {
+                return;
+            }
+
+            StateTransition st;
+            if (!_btnStates.TryGetValue(b, out st))
+            {
+                return;
+            }
+
+            if (st != null)
+            {
+                st.Finish();
+            }
+
+            _btnStates.Remove(b);
+        }
+
+        /// <summary>整表收口：ESC 关闭 / 换根节点时把所有底块通道推到终点再丢引用。</summary>
+        private static void FinishBtnStates()
+        {
+            foreach (var kv in _btnStates)
+            {
+                // 按钮被原版销毁时不能再调 Finish：通道里存的是那张已销毁的底图。
+                if (kv.Key == null || kv.Value == null)
+                {
+                    continue;
+                }
+
+                kv.Value.Finish();
+            }
+
+            _btnStates.Clear();
         }
 
         /// <summary>
@@ -2518,6 +3074,7 @@ namespace LethalMenuUI
             if (!_plPanelSpriteCaptured)
             {
                 _plPanelSprite = img.sprite;
+                _plPanelType = img.type;
                 _plPanelSpriteCaptured = true;
             }
 
@@ -2526,10 +3083,23 @@ namespace LethalMenuUI
                 && LethalMenuUIPlugin.CfgEscHideFrame != null
                 && LethalMenuUIPlugin.CfgEscHideFrame.Value;
 
-            var want = hide ? null : _plPanelSprite;
-            if (img.sprite != want)
+            if (hide)
             {
-                img.sprite = want;
+                // 底框本身也走主题圆角：和面板、卡片同一档 Lg，视觉上是一张圆角大卡，
+                // 而不是贴一块带黑丝线的方图。
+                ThemeUi.ApplyRounded(img, RoundRadius.Lg);
+            }
+            else
+            {
+                if (img.sprite != _plPanelSprite)
+                {
+                    img.sprite = _plPanelSprite;
+                }
+
+                if (img.type != _plPanelType)
+                {
+                    img.type = _plPanelType;
+                }
             }
 
             if (_plPanelSpriteHidden != hide)
@@ -2543,20 +3113,22 @@ namespace LethalMenuUI
 
         private static Color PlayerListStyledColor(int kind, Color origin)
         {
-            // Minimal 沿用原来那套更「干净」的全黑方案；Classic 用带一点暖褐的近黑，
-            // 两套都保证 alpha < 1，能看见身后场景，符合原版半透明面板的观感。
-            bool minimal = ThemeUi.Minimal;
+            // 两套主题都从 ThemeUi 的列表令牌取色（Classic 暖黑半透 / Minimal 纯黑半透），
+            // 底板、名条、滑条轨道只有明度差，色相统一；图标统一用主题橙。
             switch (kind)
             {
                 case PlKindPanel:
-                    return minimal ? PlayerListPanelMinimal : PlayerListPanelStyled;
+                    return ThemeUi.Tokens.ListPanel;
                 case PlKindSlotName:
-                    return minimal ? PlayerListSlotMinimal : PlayerListSlotStyled;
+                    return ThemeUi.Tokens.ListSlot;
                 case PlKindAccentIcon:
                     // 保留 sprite 的乘色关系：只换成主题橙，压成黑色会让图标直接看不见。
                     return ThemeUi.Accent;
                 case PlKindSliderTrack:
-                    return minimal ? PlayerListTrackMinimal : PlayerListTrackStyled;
+                    return ThemeUi.Tokens.ListTrack;
+                case PlKindDivider:
+                    // 行分隔用分隔令牌（Classic 暖白低 alpha、Minimal 橙低 alpha），比原版一根灰线更克制。
+                    return ThemeUi.Tokens.DividerLine;
                 default:
                     return origin;
             }
@@ -2582,8 +3154,8 @@ namespace LethalMenuUI
             rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
             rt.localScale = Vector3.one;
-            rt.sizeDelta = new Vector2(72f, ThemeUi.MenuUnderlineHeight);
-            rt.anchoredPosition = new Vector2(0f, -18f);
+            rt.sizeDelta = new Vector2(UnderlineWidth, ThemeUi.MenuUnderlineHeight);
+            rt.anchoredPosition = new Vector2(0f, UnderlineOffset);
 
             var image = go.GetComponent<Image>();
             image.sprite = null;
@@ -2699,48 +3271,59 @@ namespace LethalMenuUI
         /// 严禁使用 UnityEngine.Input：本工程 Player Settings 已切到 Input System，
         /// 读旧版 Input 会在 Canvas 渲染回调里抛 InvalidOperationException 并导致 UI 不绘制。
         /// </summary>
+        // 反射缓存：之前每次 PointerButton 都要 Type.GetType + 四次反射查找 + ReadValue 调用，
+        // 而 Classic 下 Dress 每 0.1 秒就会取一次指针位置。属性/方法只解析一次，之后只剩 GetValue/Invoke。
+        private static bool _mouseReflectResolved;
+        private static System.Reflection.PropertyInfo _mouseCurrentProp;
+        private static System.Reflection.PropertyInfo _mousePositionProp;
+        private static System.Reflection.MethodInfo _mouseReadValue;
+        private static Type _mouseReadCtrlType;
+
         private static bool TryMouseScreen(out Vector2 pos)
         {
             pos = Vector2.zero;
             try
             {
-                var t = Type.GetType("UnityEngine.InputSystem.Mouse, Unity.InputSystem");
-                if (t == null)
+                if (!_mouseReflectResolved)
+                {
+                    _mouseReflectResolved = true;
+                    var t = Type.GetType("UnityEngine.InputSystem.Mouse, Unity.InputSystem");
+                    if (t != null)
+                    {
+                        _mouseCurrentProp = t.GetProperty("current", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                        _mousePositionProp = t.GetProperty("position", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                    }
+                }
+
+                if (_mouseCurrentProp == null || _mousePositionProp == null)
                 {
                     return false;
                 }
 
-                var curProp = t.GetProperty("current", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
-                if (curProp == null)
-                {
-                    return false;
-                }
-
-                var cur = curProp.GetValue(null, null);
+                var cur = _mouseCurrentProp.GetValue(null, null);
                 if (cur == null)
                 {
                     return false;
                 }
 
-                var posProp = t.GetProperty("position", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-                if (posProp == null)
-                {
-                    return false;
-                }
-
-                var ctrl = posProp.GetValue(cur, null);
+                var ctrl = _mousePositionProp.GetValue(cur, null);
                 if (ctrl == null)
                 {
                     return false;
                 }
 
-                var read = ctrl.GetType().GetMethod("ReadValue", Type.EmptyTypes);
-                if (read == null)
+                if (_mouseReadValue == null || _mouseReadCtrlType != ctrl.GetType())
+                {
+                    _mouseReadCtrlType = ctrl.GetType();
+                    _mouseReadValue = _mouseReadCtrlType.GetMethod("ReadValue", Type.EmptyTypes);
+                }
+
+                if (_mouseReadValue == null)
                 {
                     return false;
                 }
 
-                var v = read.Invoke(ctrl, null);
+                var v = _mouseReadValue.Invoke(ctrl, null);
                 if (v is Vector2)
                 {
                     pos = (Vector2)v;
@@ -2790,10 +3373,10 @@ namespace LethalMenuUI
                 line.color = ThemeUi.Accent;
             }
 
-            // 横条宽度固定用原版 72：实测这条横条会被标签的放大倍率一遍遍放大，
+            // 横条宽度固定 72（= Space8+Space8+Space3）：实测这条横条会被标签的放大倍率一遍遍放大，
             // 按按钮宽或文字测量值去推都会偏长一大截（实测 72 落到屏幕上约 240 像素，
             // 正好包住 15 号字的 "Resume"，再宽就像给整条热区画了边框）。
-            float w = 72f;
+            float w = UnderlineWidth;
 
             // 横排下字框就等于按钮宽、文字居中，所以横条固定取按钮中心即可，
             // 不再跟着 textBounds 飘（那个值在自适应字号下会滞后一帧）。

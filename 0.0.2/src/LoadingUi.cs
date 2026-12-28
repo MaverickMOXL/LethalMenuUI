@@ -13,10 +13,16 @@ namespace LethalMenuUI
     /// 直接改 color / anchoredPosition 会被下一帧刷回去，实测无效。所以 Minimal 采取
     /// 「原提示条整层隐藏 + 自建提示条」的做法：自建条不受原脚本控制，位置、配色、底板都稳定。
     ///
-    /// Minimal：屏幕纵向留白区（菜单列上方）居中显示，橙色降到六成、字距放宽、字号小于菜单项，
-    ///          下方一条极细橙线把「状态提示」与「可点菜单」分成两层；原版那条叠在菜单上的浅橙字不再显示。
-    /// Classic：自建条隐藏，原版提示条按原激活状态恢复，观感与未装模组一致。
+    /// 0.0.2 起 Classic 与 Minimal 统一走自建提示条：屏幕纵向留白区（菜单列上方）居中显示，
+    /// 下方一条极细主题橙线把「状态提示」与「可点菜单」分成两层；Classic 用暖白状态字，Minimal 用压暗橙字。
+    /// 原版那条叠在菜单上的浅橙字不再显示；Vanilla 才还原原版提示条。
     /// 两种主题都不改文本内容与加载逻辑，只处理显示与配色。
+    ///
+    /// 配色与动效：自建条的字色统一取 ThemeUi.Tokens.LoadingText、下方细线取
+    /// ThemeUi.Tokens.LoadingRule，宽度留白与线高走 ThemeUi 的 Space / StrokeWidth 令牌；
+    /// 出现与收起不再用 SetActive 硬切，而是把「字色 alpha + 细线 alpha」交给
+    /// UiMotion 状态过渡器按 EmphasizedDecelerate 淡入；收起时落位到透明后摘下过渡器。
+    /// 原版提示条只在 Vanilla 下还原，且本类从不改它的颜色，因此切回 Vanilla 无需额外恢复动作。
     /// </summary>
     internal static class LoadingUi
     {
@@ -45,6 +51,20 @@ namespace LethalMenuUI
         private static TMP_Text _label;
 
         private static bool _nativeHidden;
+
+        // 自建条的入场过渡器：字色与细线各一条颜色通道（alpha 内含在颜色里），
+        // 由 UiMotion.Tick 统一推进；不再靠 SetActive 硬切显隐。
+        private static StateTransition _labelState;
+        private static StateTransition _plateState;
+        private static Color _labelTint;
+        private static Color _ruleTint;
+
+        // 自建条当前是否已呈现（用于区分「首次进入可见」与「每 0.1s 的例行复算」）。
+        private static bool _shown;
+
+        // 退场淡出进行中：通道跑完前 root 先留着，由 StepExit 关掉。
+        private static bool _exitPending;
+
         private static string _cachedText = "正在载入……";
         private static Color _snapColor;
         private static float _snapSpacing;
@@ -85,9 +105,29 @@ namespace LethalMenuUI
         {
             float now = Time.unscaledTime;
 
+            // 退场淡出：原版把载入屏藏掉之后本类会先播放一段淡出，由这里每帧收尾。
+            // 必须放在所有空闲早退之前，否则一旦收敛成空闲态，淡出就再也没人推进，提示条会挂在屏幕上。
+            if (_exitPending)
+            {
+                StepExit();
+            }
+
             if (now >= _nextScan)
             {
                 _nextScan = now + ScanInterval;
+
+                // 性能：已经空闲收敛、且缓存的 LoadingScreen 仍然有效时，
+                // 只读一次 activeInHierarchy；不再每 0.5 秒跑一次全场景 GameObject.Find / Canvas 遍历。
+                if (_idleSettled && Alive())
+                {
+                    if (!_preview && _screen.gameObject.activeInHierarchy)
+                    {
+                        OnNativeShown(_screen);
+                    }
+
+                    return;
+                }
+
                 Scan();
             }
 
@@ -324,7 +364,7 @@ namespace LethalMenuUI
 
                 // 空闲时补一次静态快照：此刻原版提示不在点号动画里，字号/字距/字色就是基准值，
                 // 自建条后续沿用这套基准，观感与旧版一致；由 Capture 内部签名去重，只留一条日志。
-                if (ThemeUi.Minimal && !_snap && _text != null)
+                if (ThemeUi.Styled && !_snap && _text != null)
                 {
                     Capture();
                 }
@@ -351,7 +391,9 @@ namespace LethalMenuUI
                 }
             }
 
-            if (ThemeUi.Minimal)
+            // 两套接管主题统一走自建提示条（Classic 暖白状态字 + 淡橙细线，Minimal 压暗橙字 + 更淡细线），
+            // 不再出现「Classic 下这句还留在原版贴字」的割裂；Vanilla 才还原原版。
+            if (ThemeUi.Styled)
             {
                 if (!_snap)
                 {
@@ -411,6 +453,13 @@ namespace LethalMenuUI
                 return;
             }
 
+            // 记下进入本次可见之前的状态：只有从「不可见」切到「可见」才播入场，
+            // 之后每 0.1s 的例行复算不重复淡入，否则提示会一直闪。
+            // 若上一次退场还没淡完就又出现，也算一次入场：从头淡入，别停在半透明。
+            bool wasShown = _shown && _root.activeSelf && !_exitPending;
+
+            _exitPending = false;
+
             if (!_root.activeSelf)
             {
                 _root.SetActive(true);
@@ -422,13 +471,178 @@ namespace LethalMenuUI
             }
 
             UpdateLayout();
+
+            if (!wasShown)
+            {
+                PlayEnter();
+            }
+
+            _shown = true;
         }
 
         private static void HideRoot()
         {
             if (_root != null && _root.activeSelf)
             {
+                // 不硬切：先把字与细线淡到透明，再由 StepExit 在通道跑完后关掉 root。
+                if (ThemeUi.Styled)
+                {
+                    PlayExit();
+                }
+                else
+                {
+                    // 切回 Vanilla：自建条整条收起，并把主题色调过的字色 / 线色清回透明，
+                    // 免得下次切回主题时残留上一次的令牌色。
+                    DetachStates();
+                    _exitPending = false;
+
+                    if (_label != null)
+                    {
+                        _label.color = ThemeUi.Clear;
+                    }
+
+                    if (_plate != null)
+                    {
+                        _plate.color = ThemeUi.Clear;
+                    }
+
+                    _root.SetActive(false);
+                }
+            }
+
+            _shown = false;
+        }
+
+        /// <summary>退场收尾：两条通道都停了才真正关掉 root；节点被销毁 / 主题切走时也要能把标记清干净。</summary>
+        private static void StepExit()
+        {
+            bool busy = (_labelState != null && _labelState.Busy) || (_plateState != null && _plateState.Busy);
+            if (busy && _root != null)
+            {
+                return;
+            }
+
+            DetachStates();
+            _exitPending = false;
+
+            if (_root != null)
+            {
                 _root.SetActive(false);
+            }
+        }
+
+        private static StateTransition LabelState()
+        {
+            if (_labelState != null)
+            {
+                return _labelState;
+            }
+
+            _labelState = UiMotion.Attach(_label);
+            return _labelState;
+        }
+
+        private static StateTransition PlateState()
+        {
+            if (_plateState != null)
+            {
+                return _plateState;
+            }
+
+            _plateState = UiMotion.Attach(_plate);
+            return _plateState;
+        }
+
+        /// <summary>把两条过渡器停表并摘下：主题切换、隐藏、重新解析时都要收口，避免通道继续写色。</summary>
+        private static void DetachStates()
+        {
+            if (_labelState != null)
+            {
+                _labelState.Finish();
+                _labelState = null;
+            }
+
+            if (_plateState != null)
+            {
+                _plateState.Finish();
+                _plateState = null;
+            }
+        }
+
+        /// <summary>
+        /// 入场：字色与细线从全透明淡到令牌色，字略快、细线略缓，读起来像「状态先浮出来、分隔线随后坐实」。
+        /// 只动颜色 alpha，不动位置与字号，热区与文案保持原样。
+        /// </summary>
+        private static void PlayEnter()
+        {
+            if (!ThemeUi.Styled)
+            {
+                return;
+            }
+
+            _labelTint = ThemeUi.Tokens.LoadingText;
+            _ruleTint = ThemeUi.Tokens.LoadingRule;
+
+            if (_label != null)
+            {
+                // 先直接落到全透明（此时通道未运行，SetColor 会以 Graphic 当前色为起点），再交给过渡器推上去。
+                _label.color = ThemeUi.WithAlpha(_labelTint, 0f);
+                var label = LabelState();
+                if (label != null)
+                {
+                    label.SetColor(_labelTint, UiMotion.DialogEnterDuration, MotionCurve.EmphasizedDecelerate);
+                }
+            }
+
+            if (_plate != null)
+            {
+                _plate.color = ThemeUi.WithAlpha(_ruleTint, 0f);
+                var plate = PlateState();
+                if (plate != null)
+                {
+                    plate.SetColor(_ruleTint, UiMotion.DimInDuration, MotionCurve.StandardDecelerate);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 退场：字与细线一起淡到全透明，root 由 StepExit 在通道跑完后关掉。
+        /// 只动 alpha，不动位置字号；淡出比淡入快一档（DialogExitDuration），和提示弹窗同一套节奏。
+        /// </summary>
+        private static void PlayExit()
+        {
+            if (!ThemeUi.Styled || _root == null)
+            {
+                return;
+            }
+
+            bool started = false;
+
+            if (_label != null)
+            {
+                var label = LabelState();
+                if (label != null)
+                {
+                    label.SetColor(ThemeUi.WithAlpha(_labelTint.a > 0f ? _labelTint : ThemeUi.Tokens.LoadingText, 0f),
+                        UiMotion.DialogExitDuration, MotionCurve.EmphasizedAccelerate);
+                    started = true;
+                }
+            }
+
+            if (_plate != null)
+            {
+                var plate = PlateState();
+                if (plate != null)
+                {
+                    plate.SetColor(ThemeUi.WithAlpha(_ruleTint.a > 0f ? _ruleTint : ThemeUi.Tokens.LoadingRule, 0f),
+                        UiMotion.DialogExitDuration, MotionCurve.EmphasizedAccelerate);
+                    started = true;
+                }
+            }
+
+            if (started)
+            {
+                _exitPending = true;
             }
         }
 
@@ -438,6 +652,12 @@ namespace LethalMenuUI
             {
                 return;
             }
+
+            // 走到这里说明旧的 root 已被整棵销毁：挂在它上面的过渡器绑的是已销毁的 Graphic，
+            // 只能直接扔掉引用，绝不能 Finish（收口会去写一个已销毁对象的颜色）。
+            _labelState = null;
+            _plateState = null;
+            _exitPending = false;
 
             Transform host = _host != null ? _host : _screen;
             if (host == null)
@@ -467,10 +687,12 @@ namespace LethalMenuUI
             plateRt.anchoredPosition = Vector2.zero;
 
             _plate = plateGo.GetComponent<Image>();
-            _plate.sprite = null;
-            _plate.type = Image.Type.Simple;
+            // 细线是 1 像素级的分隔，不分级倒圆角，显式走方角语义，避免自动圆角把它吃成虚线。
+            ThemeUi.ApplySquare(_plate);
             _plate.raycastTarget = false;
-            _plate.color = ThemeUi.LoadingRuleColor;
+            _ruleTint = ThemeUi.Tokens.LoadingRule;
+            // 初始透明：自建条创建后由 PlayEnter 淡入到令牌色，避免出现瞬间的硬边闪一帧。
+            _plate.color = ThemeUi.WithAlpha(_ruleTint, 0f);
 
             var labelGo = new GameObject("Label", typeof(RectTransform));
             var labelRt = (RectTransform)labelGo.transform;
@@ -487,7 +709,8 @@ namespace LethalMenuUI
             label.text = _cachedText;
             label.alignment = TextAlignmentOptions.Center;
             // 只换字色表达「状态播报」的弱化，字距一律沿用原版（放宽容距会打散中文字形排布）。
-            label.color = ThemeUi.LoadingTextColor;
+            _labelTint = ThemeUi.Tokens.LoadingText;
+            label.color = ThemeUi.WithAlpha(_labelTint, 0f);
             label.characterSpacing = _text.characterSpacing;
             label.raycastTarget = false;
             label.enableWordWrapping = false;
@@ -529,10 +752,14 @@ namespace LethalMenuUI
                 _label.fontSize = fontSize;
             }
 
-            Color tint = ThemeUi.LoadingTextColor;
-            if (_label.color != tint)
+            // 字色统一走主题令牌；入场淡入期间颜色归过渡器管，这里不抢写，否则会把 alpha 顶回 1。
+            Color tint = ThemeUi.Tokens.LoadingText;
+            if (_labelState == null || !_labelState.Busy)
             {
-                _label.color = tint;
+                if (_label.color != tint)
+                {
+                    _label.color = tint;
+                }
             }
 
             float spacing = _text != null ? _text.characterSpacing : 0f;
@@ -558,7 +785,8 @@ namespace LethalMenuUI
                     textWidth = 200f;
                 }
 
-                var size = new Vector2(textWidth + 80f, 1.4f);
+                // 宽度留白与线高走主题尺寸令牌：两端各留一档 Space8，线高用 Thin 发丝线。
+                var size = new Vector2(textWidth + ThemeUi.Space8 * 2f, ThemeUi.StrokeWidthThin);
                 var plateRt = (RectTransform)_plate.transform;
                 if ((plateRt.sizeDelta - size).sqrMagnitude > 0.01f)
                 {
@@ -653,7 +881,7 @@ namespace LethalMenuUI
                 _cachedText = current;
             }
 
-            if (!ThemeUi.Minimal)
+            if (!ThemeUi.Styled)
             {
                 return;
             }
@@ -665,7 +893,7 @@ namespace LethalMenuUI
 
             _idleSettled = false;
             ShowMinimal();
-            LethalMenuUIPlugin.L.LogInfo("[LethalMenuUI] 载入提示：捕获到原版载入屏幕激活，Minimal 交给自建提示条");
+            LethalMenuUIPlugin.L.LogInfo("[LethalMenuUI] 载入提示：捕获到原版载入屏幕激活，交给主题自建提示条");
         }
 
         /// <summary>原版 LoadingScreen 关闭：收起自建条并把原版文本层放回去。</summary>

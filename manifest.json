@@ -1,0 +1,9 @@
+{
+  "name": "LethalMenuUI",
+  "version_number": "0.0.2",
+  "website_url": "https://github.com/MaverickMOXL/LethalMenuUI",
+  "description": "Redraws Lethal Company's menus: main menu, ESC panel, player cards, settings page, plus a token-driven theme system with three looks and a motion layer. No longer maintained.",
+  "dependencies": [
+    "BepInEx-BepInExPack-5.4.2100"
+  ]
+}
